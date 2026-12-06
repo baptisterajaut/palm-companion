@@ -20,11 +20,11 @@ palmdev-prep -d sdk-5r3
 On Ubuntu 24.04, `sudo ci/palm-toolchain.sh <pilrc-3.2-linux-x64.tar.xz>` installs the same set, pinned, the way CI does; the PilRC tarball comes from the `deps` release or from `ci/build-deps.sh`.
 
 ```sh
-make -C palm        # palm/build/companion*.prc
+make -C palm        # palm/build/companion-en.prc and companion-fr.prc
 make -C palm test   # host unit tests against protocol/vectors.txt, plus a 68k compile check
 ```
 
-`make -C palm push TREO=<bdaddr>` installs over Bluetooth OBEX push: pair the Treo with the desktop first, keep it awake, and disconnect Palm Companion on the Treo so its database can be replaced.
+`make -C palm push TREO=<bdaddr>` installs the French build (`LOCALE=en` for English) over Bluetooth OBEX push: pair the Treo with the desktop first, keep it awake, and disconnect Palm Companion on the Treo so its database can be replaced.
 
 ## Android app
 
