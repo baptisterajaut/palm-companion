@@ -373,8 +373,14 @@ void pc_host_time(uint32_t now, int32_t tz)
 void pc_host_notif(uint32_t id, const char *app, const char *conversation, const char *sender, uint32_t posted,
                    uint8_t canReply, const char *body)
 {
+	Boolean fresh = gSession.state == PC_SESSION_LIVE && StoreFind(id) == STORE_NONE;
+
 	StorePut(id, app, conversation, sender, posted, canReply, body);
 	gDirty = true;
+	/* A notification arriving live (not the state dump) buzzes the Palm. Also tells whether this code runs
+	 * while the Treo sleeps with the link up. CBA: always on; a per-app or quiet-hours setting later. */
+	if (fresh)
+		AttnDoSpecialEffects(kAttnFlagsAlwaysVibrate | kAttnFlagsAlwaysLED);
 }
 
 void pc_host_notif_del(uint32_t id)
