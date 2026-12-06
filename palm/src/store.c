@@ -193,3 +193,9 @@ void StoreDumpEnd(DmOpenRef db, StoreSeen *seen)
 			StoreSetFlagAt(db, i, NF_ACTIVE, false);
 	}
 }
+
+void StoreClear(DmOpenRef db)
+{
+	while (StoreCount(db))
+		DmRemoveRecord(db, StoreCount(db) - 1);
+}

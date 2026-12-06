@@ -9,6 +9,7 @@
 #define MenuConnect      1010
 #define MenuDisconnect   1011
 #define MenuPhone        1012
+#define MenuClear        1013
 
 #define DetailForm       1100 /* one conversation thread */
 #define DetailBody       1101
@@ -24,6 +25,7 @@
 #define PhoneCancelBtn   1203
 
 #define InfoAlert        2000
+#define ClearAlert       2002 /* 0 = Annuler (the focused one: a 5-way press does not wipe), 1 = Effacer */
 #define NotifAlert       2001 /* the popup over other apps: 0 = Voir, 1 = Fermer */
 
 #endif

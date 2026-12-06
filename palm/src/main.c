@@ -591,6 +591,12 @@ static Boolean MainHandleEvent(EventType *e)
 				Connect();
 			FrmUpdateForm(MainForm, frmRedrawUpdateCode);
 			return true;
+		case MenuClear:
+			if (FrmAlert(ClearAlert) == 1) {
+				StoreClear(gDb);
+				RefreshList(true);
+			}
+			return true;
 		}
 		break;
 	default:

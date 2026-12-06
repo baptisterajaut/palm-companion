@@ -34,6 +34,8 @@ BEGIN
     MENUITEM "Connecter" ID MenuConnect "C"
     MENUITEM "Déconnecter" ID MenuDisconnect "D"
     MENUITEM "Téléphone..." ID MenuPhone "T"
+    MENUITEM SEPARATOR
+    MENUITEM "Vider l'historique" ID MenuClear
   END
 END
 
@@ -66,6 +68,15 @@ BEGIN
   TITLE "Palm Companion"
   MESSAGE "^1"
   BUTTONS "OK"
+END
+
+ALERT ID ClearAlert
+CONFIRMATION
+DEFAULTBUTTON 0
+BEGIN
+  TITLE "Vider l'historique"
+  MESSAGE "Effacer toutes les notifications du Palm ? Le téléphone n'est pas touché."
+  BUTTONS "Annuler" "Effacer"
 END
 
 ALERT ID NotifAlert

@@ -49,6 +49,8 @@ void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const C
               const Char *sender, UInt32 posted, Boolean canReply, const Char *body);
 void StoreSetFlag(DmOpenRef db, UInt32 id, UInt8 flag, Boolean on);
 void StoreSetFlagAt(DmOpenRef db, UInt16 index, UInt8 flag, Boolean on);
+/* Deletes every notification. */
+void StoreClear(DmOpenRef db);
 
 /* State dump: notifications not received between these calls are no longer active on the phone. */
 void StoreDumpBegin(StoreSeen *seen);
