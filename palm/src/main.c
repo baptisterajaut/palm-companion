@@ -334,13 +334,17 @@ static void DrawRow(Int16 item, RectangleType *b, Char **unused)
 	MemHandleUnlock(h);
 }
 
+static Int16 CurrentTab(void);
+
 /* Rebuilds the threads of the current tab and the tabs' unread counts. */
 static void BuildThreads(void)
 {
 	UInt16 i;
 
-	gThreadCount = ThreadsBuild(gDb, gUi.tab, gThreads, THREAD_MAX);
 	gTabCount = ThreadApps(gDb, gTabs, TAB_MAX); /* CBA: a second scan of the history */
+	if (!CurrentTab())
+		gUi.tab[0] = 0; /* its app left the history (or the tabs) */
+	gThreadCount = ThreadsBuild(gDb, gUi.tab, gThreads, THREAD_MAX);
 	gOtherUnread = 0;
 	for (i = 0; gUi.tab[0] && i < gTabCount; i++)
 		if (StrCompare(gTabs[i].app, gUi.tab) != 0)
@@ -610,7 +614,7 @@ static void BuildThread(FormType *frm)
 		if (!h)
 			continue;
 		if (i == 0) {
-			Copy(gHeadName, ThreadName(&v), sizeof(gHeadName));
+			Copy(gHeadName, ThreadName(&v), 31); /* the title placeholder's length (FrmCopyTitle) */
 			Copy(gHeadApp, v.app, sizeof(gHeadApp));
 		}
 		if ((v.hdr->flags & NF_REPLY) && !(v.hdr->flags & NF_MINE))
@@ -1300,6 +1304,7 @@ static Boolean MainHandleEvent(EventType *e)
 			return true;
 		case MenuPrefs:
 			Prefs();
+			FrmUpdateForm(MainForm, frmRedrawUpdateCode);
 			return true;
 		case MenuClear:
 			if (FrmAlert(ClearAlert) == 1) {
@@ -1346,16 +1351,18 @@ static void AppEventLoop(void)
 {
 	EventType e;
 	UInt16 err;
-	Boolean more;
+	Boolean more, cleared = false;
 
 	do {
 		/* The engine's callbacks run inside EvtGetEvent/SysHandleEvent and wake it (EvtWakeup) when something
 		 * changed: no polling, except for the emulator's stand-in link. */
 		more = LinkPoll(&gEng->link);
 		EvtGetEvent(&e, more || gAutoConnect ? 1 : evtWaitForever);
+		/* a tap or key clears the note. The redraw may move the list (status line hidden): it waits until the
+		 * events the tap queued (lstEnterEvent, which reads the list's bounds) are handled */
 		if ((e.eType == penDownEvent || e.eType == keyDownEvent) && gNote[0]) {
 			gNote[0] = 0;
-			DrawStatus();
+			cleared = true;
 		}
 		if (e.eType == keyDownEvent && IsNavKey(&e)) {
 			/* an open menu takes the 5-way first */
@@ -1363,6 +1370,11 @@ static void AppEventLoop(void)
 				SysHandleEvent(&e);
 		} else if (!SysHandleEvent(&e) && !MenuHandleEvent(NULL, &e, &err) && !AppHandleEvent(&e)) {
 			FrmDispatchEvent(&e);
+		}
+		if (cleared && !EvtEventAvail()) {
+			cleared = false;
+			if (!gNote[0])
+				DrawStatus();
 		}
 		if (gAutoConnect && FrmGetActiveFormID() == MainForm && e.eType == nilEvent) {
 			gAutoConnect = false;
