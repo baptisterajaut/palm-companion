@@ -1,6 +1,47 @@
 #include "resource.h"
 
 // Encoded in cp1252, the Palm's character set (written by a script: keep the encoding when editing).
+
+/* English is the source text; pilrc -L FRENCH (Makefile) swaps in the French. Matching is on whole strings,
+ * anywhere in the file, so one English string has one French text everywhere. That holds for the menu shortcut
+ * letters too: the three single-letter lines remap them (English A/T/P become French L/S/T), each substitution
+ * applied once, not chained. A string missing here stays English in the French build. */
+TRANSLATION "FRENCH"
+BEGIN
+  "Thread" = "Fil"
+  "Filter by app..." = "Filtrer par appli..."
+  "Next unread" = "Non lu suivant"
+  "Mark unread" = "Marquer non lu"
+  "Mark all read" = "Tout marquer lu"
+  "Delete thread" = "Supprimer le fil"
+  "Connect" = "Connecter"
+  "Disconnect" = "Déconnecter"
+  "Choose phone..." = "Choisir le téléphone..."
+  "Preferences..." = "Préférences..."
+  "Clear history" = "Vider l'historique"
+  "P" = "T"
+  "T" = "S"
+  "A" = "L"
+  "Preferences" = "Préférences"
+  "Left/right in the list:" = "Gauche/droite dans la liste :"
+  "Threads" = "Fils"
+  "Apps" = "Applis"
+  "Threads: right opens, left" = "Fils : droite ouvre, gauche"
+  "goes back. Apps: left/right" = "revient. Applis : change"
+  "switch apps, center opens." = "d'appli, le centre ouvre."
+  "Cancel" = "Annuler"
+  "Send" = "Envoyer"
+  "Back" = "Retour"
+  "Choose phone" = "Choisir le téléphone"
+  "Paired devices:" = "Appareils appairés :"
+  "Delete “^1” from the Palm? Its notifications will also be dismissed on the phone." = "Supprimer « ^1 » du Palm ? Ses notifications seront aussi fermées sur le téléphone."
+  "Delete" = "Supprimer"
+  "Clear the whole history on the Palm? Nothing is deleted on the phone." = "Vider tout l'historique du Palm ? Rien n'est supprimé sur le téléphone."
+  "Clear" = "Vider"
+  "View" = "Voir"
+  "Close" = "Fermer"
+END
+
 APPLICATIONICONNAME ID 1000 "Palm Companion"
 VERSION ID 1 "0.4"
 
@@ -31,37 +72,37 @@ END
 
 MENU ID MainMenu
 BEGIN
-  PULLDOWN "Fil"
+  PULLDOWN "Thread"
   BEGIN
-    MENUITEM "Filtrer par appli..." ID MenuTabs "F"
-    MENUITEM "Non lu suivant" ID MenuNextUnread "N"
-    MENUITEM "Marquer non lu" ID MenuUnread "U"
-    MENUITEM "Tout marquer lu" ID MenuAllRead "L"
-    MENUITEM "Supprimer le fil" ID MenuDismissList "S"
+    MENUITEM "Filter by app..." ID MenuTabs "F"
+    MENUITEM "Next unread" ID MenuNextUnread "N"
+    MENUITEM "Mark unread" ID MenuUnread "U"
+    MENUITEM "Mark all read" ID MenuAllRead "A"
+    MENUITEM "Delete thread" ID MenuDismissList "T"
   END
   PULLDOWN "Options"
   BEGIN
-    MENUITEM "Connecter" ID MenuConnect "C"
-    MENUITEM "Déconnecter" ID MenuDisconnect "D"
-    MENUITEM "Choisir le téléphone..." ID MenuPhone "T"
-    MENUITEM "Préférences..." ID MenuPrefs "R"
+    MENUITEM "Connect" ID MenuConnect "C"
+    MENUITEM "Disconnect" ID MenuDisconnect "D"
+    MENUITEM "Choose phone..." ID MenuPhone "P"
+    MENUITEM "Preferences..." ID MenuPrefs "R"
     MENUITEM SEPARATOR
-    MENUITEM "Vider l'historique" ID MenuClear
+    MENUITEM "Clear history" ID MenuClear
   END
 END
 
 FORM ID PrefsForm AT (2 60 156 98)
 MODAL
 BEGIN
-  TITLE "Préférences"
-  LABEL "Gauche/droite dans la liste :" AUTOID AT (4 16)
-  PUSHBUTTON "Fils" ID PrefNavConv AT (4 30 72 12) GROUP 1
-  PUSHBUTTON "Applis" ID PrefNavTabs AT (PREVRIGHT+1 30 72 12) GROUP 1
-  LABEL "Fils : droite ouvre, gauche" AUTOID AT (4 46)
-  LABEL "revient. Applis : change" AUTOID AT (4 57)
-  LABEL "d'appli, le centre ouvre." AUTOID AT (4 68)
+  TITLE "Preferences"
+  LABEL "Left/right in the list:" AUTOID AT (4 16)
+  PUSHBUTTON "Threads" ID PrefNavConv AT (4 30 72 12) GROUP 1
+  PUSHBUTTON "Apps" ID PrefNavTabs AT (PREVRIGHT+1 30 72 12) GROUP 1
+  LABEL "Threads: right opens, left" AUTOID AT (4 46)
+  LABEL "goes back. Apps: left/right" AUTOID AT (4 57)
+  LABEL "switch apps, center opens." AUTOID AT (4 68)
   BUTTON "OK" ID PrefsOkBtn AT (4 82 40 12)
-  BUTTON "Annuler" ID PrefsCancelBtn AT (PREVRIGHT+6 82 AUTO 12)
+  BUTTON "Cancel" ID PrefsCancelBtn AT (PREVRIGHT+6 82 AUTO 12)
 END
 
 /* One conversation. The title is replaced by the conversation's name (FrmCopyTitle: the resource title must be
@@ -74,27 +115,27 @@ BEGIN
   GADGET ID DetailMsgs AT (0 16 152 114)
   SCROLLBAR ID DetailScroll AT (153 16 7 114) VALUE 0 MIN 0 MAX 0 PAGESIZE 0
   FIELD ID DetailReply AT (0 133 160 11) EDITABLE UNDERLINED MULTIPLELINES DYNAMICSIZE MAXCHARS 300 AUTOSHIFT FONT 0
-  BUTTON "Envoyer" ID DetailReplyBtn AT (1 147 AUTO 12)
-  BUTTON "Retour" ID DetailBackBtn AT (PREVRIGHT+4 147 AUTO 12)
+  BUTTON "Send" ID DetailReplyBtn AT (1 147 AUTO 12)
+  BUTTON "Back" ID DetailBackBtn AT (PREVRIGHT+4 147 AUTO 12)
   GRAFFITISTATEINDICATOR AT (150 148)
 END
 
 MENU ID DetailMenu
 BEGIN
-  PULLDOWN "Fil"
+  PULLDOWN "Thread"
   BEGIN
-    MENUITEM "Supprimer le fil" ID MenuDismiss "S"
+    MENUITEM "Delete thread" ID MenuDismiss "T"
   END
 END
 
 FORM ID PhoneForm AT (2 40 156 118)
 MODAL
 BEGIN
-  TITLE "Choisir le téléphone"
-  LABEL "Appareils appairés :" AUTOID AT (4 14)
+  TITLE "Choose phone"
+  LABEL "Paired devices:" AUTOID AT (4 14)
   LIST "" ID PhoneList AT (4 27 148 66) VISIBLEITEMS 6 USABLE
   BUTTON "OK" ID PhoneOkBtn AT (4 100 40 12)
-  BUTTON "Annuler" ID PhoneCancelBtn AT (PREVRIGHT+6 100 AUTO 12)
+  BUTTON "Cancel" ID PhoneCancelBtn AT (PREVRIGHT+6 100 AUTO 12)
 END
 
 ALERT ID InfoAlert
@@ -109,18 +150,18 @@ ALERT ID DeleteAlert
 CONFIRMATION
 DEFAULTBUTTON 0
 BEGIN
-  TITLE "Supprimer le fil"
-  MESSAGE "Supprimer « ^1 » du Palm ? Ses notifications seront aussi fermées sur le téléphone."
-  BUTTONS "Annuler" "Supprimer"
+  TITLE "Delete thread"
+  MESSAGE "Delete “^1” from the Palm? Its notifications will also be dismissed on the phone."
+  BUTTONS "Cancel" "Delete"
 END
 
 ALERT ID ClearAlert
 CONFIRMATION
 DEFAULTBUTTON 0
 BEGIN
-  TITLE "Vider l'historique"
-  MESSAGE "Vider tout l'historique du Palm ? Rien n'est supprimé sur le téléphone."
-  BUTTONS "Annuler" "Vider"
+  TITLE "Clear history"
+  MESSAGE "Clear the whole history on the Palm? Nothing is deleted on the phone."
+  BUTTONS "Cancel" "Clear"
 END
 
 ALERT ID NotifAlert
@@ -129,5 +170,5 @@ DEFAULTBUTTON 1
 BEGIN
   TITLE "Palm Companion"
   MESSAGE "^1\n^2"
-  BUTTONS "Voir" "Fermer"
+  BUTTONS "View" "Close"
 END

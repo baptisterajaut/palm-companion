@@ -37,7 +37,7 @@ class LinkService : Service() {
         super.onCreate()
         Hub.init(this)
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Liaison Palm", NotificationManager.IMPORTANCE_MIN))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.link_channel), NotificationManager.IMPORTANCE_MIN))
         startForeground(1, statusNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         acceptThread = Thread(::acceptLoop, "spp-accept").apply { start() }
     }
@@ -54,14 +54,15 @@ class LinkService : Service() {
     private fun statusNotification(): Notification =
         Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle("Palm Companion")
+            .setContentTitle(getString(R.string.app_name))
             .setContentText(Hub.status)
             .setOngoing(true)
             .build()
 
-    private fun setStatus(s: String) {
+    /** [s] is shown (settings screen, ongoing notification), [log] goes to the developer log, in English. */
+    private fun setStatus(log: String, s: String) {
         Hub.status = s
-        Hub.log(s)
+        Hub.log(log)
         Hub.onStatus?.invoke()
         getSystemService(NotificationManager::class.java).notify(1, statusNotification())
     }
@@ -73,7 +74,7 @@ class LinkService : Service() {
                 // Secure (authenticated + encrypted) RFCOMM: the Treo 650 accepts it.
                 val srv = adapter.listenUsingRfcommWithServiceRecord("Palm Companion", SPP_UUID)
                 server = srv
-                setStatus("En attente du Palm")
+                setStatus("waiting for the Palm", getString(R.string.waiting_for_palm))
                 while (true) {
                     val sock = srv.accept()
                     if (!associated(sock.remoteDevice.address)) {
@@ -87,9 +88,9 @@ class LinkService : Service() {
                     Thread({ serve(sock) }, "spp-session").start()
                 }
             } catch (e: IOException) {
-                setStatus("Bluetooth indisponible : ${e.message}")
+                setStatus("Bluetooth unavailable: ${e.message}", getString(R.string.bluetooth_unavailable, e.message))
             } catch (e: SecurityException) {
-                setStatus("Permission Bluetooth manquante")
+                setStatus("Bluetooth permission missing", getString(R.string.bluetooth_permission_missing))
             }
             closeQuietly(server)
             try {
@@ -115,7 +116,8 @@ class LinkService : Service() {
                 }
                 outbox.put(line)
             }
-            override fun close(reason: String) { setStatus(reason); closeQuietly(sock) }
+            // CBA: the reason is PhoneSession's English text, shown untranslated (only on a protocol version mismatch)
+            override fun close(reason: String) { setStatus(reason, reason); closeQuietly(sock) }
             override fun log(msg: String) = Hub.log(msg)
             override fun nowSeconds() = System.currentTimeMillis() / 1000
             override fun tzOffsetMinutes() = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
@@ -129,7 +131,7 @@ class LinkService : Service() {
         })
         val writer = Thread({ write(sock, outbox) }, "spp-writer").apply { start() }
         synchronized(Hub.lock) { Hub.session = session }
-        setStatus("Palm connecté : $name")
+        setStatus("Palm connected: $name", getString(R.string.palm_connected, name))
         val lines = LineSplitter()
         val buf = ByteArray(1024)
         try {
@@ -151,7 +153,7 @@ class LinkService : Service() {
             synchronized(Hub.lock) { if (Hub.session === session) Hub.session = null }
             closeQuietly(sock)
             writer.interrupt()
-            if (client === sock) setStatus("Palm déconnecté")
+            if (client === sock) setStatus("Palm disconnected", getString(R.string.palm_disconnected))
         }
     }
 

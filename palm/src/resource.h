@@ -15,7 +15,7 @@
 #define MenuNextUnread   1021
 #define MenuUnread       1022
 #define MenuAllRead      1023
-#define MenuDismissList  1024 /* Supprimer le fil */
+#define MenuDismissList  1024 /* Delete thread */
 #define MainTabList      1003
 
 #define DetailForm       1100 /* one conversation thread */
@@ -25,7 +25,7 @@
 #define DetailReplyBtn   1104
 #define DetailBackBtn    1106
 #define DetailMenu       1100
-#define MenuDismiss      1110 /* Supprimer le fil */
+#define MenuDismiss      1110 /* Delete thread */
 
 #define PhoneForm        1200
 #define PhoneList        1201
@@ -39,8 +39,8 @@
 #define PrefsCancelBtn   1304
 
 #define InfoAlert        2000
-#define DeleteAlert      2003 /* 0 = Annuler (focused), 1 = Supprimer */
-#define ClearAlert       2002 /* 0 = Annuler (the focused one: a 5-way press does not wipe), 1 = Effacer */
-#define NotifAlert       2001 /* the popup over other apps: 0 = Voir, 1 = Fermer */
+#define DeleteAlert      2003 /* 0 = Cancel (focused), 1 = Delete */
+#define ClearAlert       2002 /* 0 = Cancel (the focused one: a 5-way press does not wipe), 1 = Clear */
+#define NotifAlert       2001 /* the popup over other apps: 0 = View, 1 = Close */
 
 #endif

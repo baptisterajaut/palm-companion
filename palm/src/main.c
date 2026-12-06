@@ -196,26 +196,26 @@ static Boolean KeyCenter(EventType *e)
 
 static void StatusText(Char *s)
 {
-	const Char *name = gEng->config.phoneName[0] ? gEng->config.phoneName : "t\xe9l\xe9phone";
+	const Char *name = gEng->config.phoneName[0] ? gEng->config.phoneName : TR("phone", "t\xe9l\xe9phone");
 
 	if (gNote[0]) {
 		StrCopy(s, gNote);
 		return;
 	}
 	if (!gEng->config.hasPhone)
-		StrCopy(s, "Aucun t\xe9l\xe9phone choisi");
+		StrCopy(s, TR("No phone chosen", "Aucun t\xe9l\xe9phone choisi"));
 	else if (!gEng->running)
-		StrCopy(s, "D\xe9\x63onnect\xe9 (Options > Connecter)");
+		StrCopy(s, TR("Disconnected (Options > Connect)", "D\xe9\x63onnect\xe9 (Options > Connecter)"));
 	else if (gEng->link.state == LINK_CONNECTING)
-		StrPrintF(s, "Connexion \xe0 %s...", name);
+		StrPrintF(s, TR("Connecting to %s...", "Connexion \xe0 %s..."), name);
 	else if (gEng->link.state == LINK_OPEN && gEng->session.state == PC_SESSION_LIVE)
-		StrPrintF(s, "Connect\xe9 \xe0 %s", name);
+		StrPrintF(s, TR("Connected to %s", "Connect\xe9 \xe0 %s"), name);
 	else if (gEng->link.state == LINK_OPEN)
-		StrPrintF(s, "Synchronisation avec %s...", name);
+		StrPrintF(s, TR("Syncing with %s...", "Synchronisation avec %s..."), name);
 	else
-		StrPrintF(s, "%s injoignable (%x)", name, gEng->link.lastErr);
+		StrPrintF(s, TR("%s unreachable (%x)", "%s injoignable (%x)"), name, gEng->link.lastErr);
 	if (gEng->saved.count)
-		StrPrintF(s + StrLen(s), ", %u \xe0 envoyer", gEng->saved.count);
+		StrPrintF(s + StrLen(s), TR(", %u to send", ", %u \xe0 envoyer"), gEng->saved.count);
 }
 
 /* Nothing to say: connected, live, nothing waiting, no note. The list then takes the status line's room. */
@@ -282,7 +282,7 @@ static void DrawStatus(void)
 	}
 	for (i = 0; i < gThreadCount; i++)
 		unread += gThreads[i].unread;
-	StrCopy(s, gUi.tab[0] ? gUi.tab : "Tous");
+	StrCopy(s, gUi.tab[0] ? gUi.tab : TR("All", "Tous"));
 	if (unread)
 		StrPrintF(s + StrLen(s), " (%u)", unread);
 	if (gOtherUnread)
@@ -324,7 +324,7 @@ static void DrawRow(Int16 item, RectangleType *b, Char **unused)
 	Cat(who, ThreadName(&v), 40);
 	if (t->unread > 1)
 		StrPrintF(who + StrLen(who), " (%u)", t->unread);
-	Cat(who, (v.hdr->flags & NF_MINE) ? ": Moi: " : ": ", 7);
+	Cat(who, (v.hdr->flags & NF_MINE) ? TR(": Me: ", ": Moi: ") : ": ", 7);
 	FntSetFont(fresh ? boldFont : stdFont);
 	ww = FntCharsWidth(who, StrLen(who));
 	if (ww > w * 2 / 3)
@@ -457,7 +457,7 @@ static void PickTab(FormType *frm)
 		total += gTabs[i].unread;
 	FntSetFont(stdFont);
 	for (i = 0; i < n; i++) {
-		StrCopy(gTabLabels[i], i ? "" : "Tous");
+		StrCopy(gTabLabels[i], i ? "" : TR("All", "Tous"));
 		if (i)
 			Cat(gTabLabels[i], gTabs[i - 1].app, 28);
 		if (i ? gTabs[i - 1].unread : total)
@@ -499,7 +499,7 @@ static Boolean PickPhone(void)
 	if (n) {
 		for (i = 0; i < n; i++)
 			gPeerNames[i] = gPeers[i].name;
-		gPeerNames[n] = "Autre appareil...";
+		gPeerNames[n] = TR("Other device...", "Autre appareil...");
 		frm = FrmInitForm(PhoneForm);
 		FrmSetActiveForm(frm);
 		lst = GetObject(frm, PhoneList);
@@ -536,7 +536,7 @@ static void Connect(void)
 		return;
 	err = EngineStart(gEng);
 	if (err) {
-		StrPrintF(msg, "D\xe9marrage impossible (%x)", err);
+		StrPrintF(msg, TR("Could not start (%x)", "D\xe9marrage impossible (%x)"), err);
 		Note(msg);
 	}
 	DrawStatus();
@@ -646,7 +646,7 @@ static void BuildThread(FormType *frm)
 			continue;
 		mine = (v.hdr->flags & NF_MINE) != 0;
 		s = p + off;
-		StrCopy(s, mine ? "Moi" : *v.sender ? v.sender : v.app);
+		StrCopy(s, mine ? TR("Me", "Moi") : *v.sender ? v.sender : v.app);
 		StrCat(s, "\t");
 		FormatWhen(v.hdr->posted, when);
 		StrCat(s, when);
@@ -741,13 +741,13 @@ static Boolean MsgsGadget(struct FormGadgetTypeInCallback *g, UInt16 cmd, void *
 
 static void DrawDetailTitle(void)
 {
-	DrawTitleRight(gNewBelow ? "nouveau" : gHeadApp, false);
+	DrawTitleRight(gNewBelow ? TR("new", "nouveau") : gHeadApp, false);
 }
 
 /* Where the reply field would be, why there is none. */
 static void DrawNoReply(void)
 {
-	const Char *s = "Pas de r\xe9ponse rapide";
+	const Char *s = TR("No quick reply", "Pas de r\xe9ponse rapide");
 
 	if (gReplyId)
 		return;
@@ -854,13 +854,14 @@ static void ShowThreadText(FormType *frm, Boolean draw, Boolean keep)
 static Boolean ActionDone(Boolean queued, const Char *sent, const Char *waiting)
 {
 	if (!queued) {
-		FrmCustomAlert(InfoAlert, "Trop d'actions \xe0 envoyer. Reconnecte d'abord le t\xe9l\xe9phone.", "", "");
+		FrmCustomAlert(InfoAlert, TR("Too many actions waiting. Reconnect the phone first.",
+		                             "Trop d'actions \xe0 envoyer. Reconnecte d'abord le t\xe9l\xe9phone."), "", "");
 		return false;
 	}
 	if (gEng->session.state == PC_SESSION_LIVE)
 		StrCopy(gNote, sent);
 	else
-		StrPrintF(gNote, "%s (%u \xe0 envoyer)", waiting, gEng->saved.count);
+		StrPrintF(gNote, TR("%s (%u to send)", "%s (%u \xe0 envoyer)"), waiting, gEng->saved.count);
 	DrawStatus();
 	return true;
 }
@@ -923,7 +924,8 @@ static void Reply(FormType *frm)
 	if (!gReplyId || !text || !*text)
 		return;
 	if (!EngineReply(gEng, gReplyId, text)) {
-		FrmCustomAlert(InfoAlert, "Trop d'actions \xe0 envoyer. Reconnecte d'abord le t\xe9l\xe9phone.", "", "");
+		FrmCustomAlert(InfoAlert, TR("Too many actions waiting. Reconnect the phone first.",
+		                             "Trop d'actions \xe0 envoyer. Reconnecte d'abord le t\xe9l\xe9phone."), "", "");
 		return;
 	}
 	StoreAddEcho(gDb, gReplyApp, gReplyConv, gReplySender, NowUnix(), gReplyThread, text);
@@ -934,7 +936,7 @@ static void Reply(FormType *frm)
 	DrawNoReply();
 	DrawDetailTitle();
 	if (gEng->session.state != PC_SESSION_LIVE)
-		DrawTitleRight("hors ligne", false);
+		DrawTitleRight(TR("offline", "hors ligne"), false);
 }
 
 /* ---- thread actions ---- */
@@ -977,7 +979,7 @@ static Boolean DeleteThread(UInt32 key)
 		for (i = n; i-- > 0;) /* highest index first: the others stay valid */
 			StoreRemoveAt(gDb, idx[i]);
 	SetDraft(key, NULL);
-	return ActionDone(true, "Fil supprim\xe9", "Fil supprim\xe9");
+	return ActionDone(true, TR("Thread deleted", "Fil supprim\xe9"), TR("Thread deleted", "Fil supprim\xe9"));
 }
 
 /* Marks the thread's newest message from the phone unread. Only one still on the phone counts as unread. */
@@ -1084,7 +1086,7 @@ static void NextUnreadHere(FormType *frm)
 	UInt32 key = NextUnread(gThreadKey);
 
 	if (!key) {
-		DrawTitleRight("tout est lu", false);
+		DrawTitleRight(TR("all read", "tout est lu"), false);
 		return;
 	}
 	SetDraft(gOpenKey, FldGetTextPtr(GetObject(frm, DetailReply)));
@@ -1271,7 +1273,7 @@ static UInt32 SelectedKey(FormType *frm)
 
 	if (sel != noListSelection && sel < (Int16)gThreadCount)
 		return gThreads[sel].key;
-	Note("Choisis d'abord un fil");
+	Note(TR("Select a thread first", "Choisis d'abord un fil"));
 	return 0;
 }
 
@@ -1290,7 +1292,7 @@ static void OpenNextUnread(void)
 	if (key)
 		ShowThread(key);
 	else
-		Note("Tout est lu");
+		Note(TR("All read", "Tout est lu"));
 }
 
 /* After a change to the history made here (the engine's changes redraw by themselves). */
@@ -1389,7 +1391,7 @@ static Boolean MainHandleEvent(EventType *e)
 			if (MarkUnread(key))
 				Redraw();
 			else
-				Note("Notification d\xe9j\xe0 ferm\xe9\x65");
+				Note(TR("Notification already dismissed", "Notification d\xe9j\xe0 ferm\xe9\x65"));
 			return true;
 		case MenuAllRead:
 			MarkAllRead();
@@ -1548,7 +1550,7 @@ UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 	gDb = StoreOpen();
 	gEng = gDb ? EngineLoad() : NULL;
 	if (!gEng) {
-		FrmCustomAlert(InfoAlert, "Impossible d'ouvrir l'historique.", "", "");
+		FrmCustomAlert(InfoAlert, TR("Could not open the history.", "Impossible d'ouvrir l'historique."), "", "");
 		if (gDb)
 			DmCloseDatabase(gDb);
 		return 0;

@@ -5,7 +5,7 @@
  * stays connected across launches while globals start over.
  * Matches test/notif_fixture.py: 105 updated, 104 absent from the dump, 103 deleted live, 200, 201 and 202
  * new (202 joins the Famille thread of 104 and 105, 203 is the owner's own message there).
- * Build: make fake -> build/companion-fake.prc */
+ * Build: make fake -> build/companion-fake-en.prc and -fr.prc */
 #include "link.h" /* PalmOS.h first: app.h's prefVersion would clash with Preferences.h */
 #include "app.h"
 
