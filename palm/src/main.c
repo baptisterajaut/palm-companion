@@ -380,7 +380,7 @@ void pc_host_time(uint32_t now, int32_t tz)
 /* CBA: test mode, every live notification raises an insistent alert (dialog + sound), even with Palm Companion
  * on screen. Target: nothing when Palm Companion is on screen, subtle (no screen) when the Treo screen is off,
  * a dialog when another app is in use (needs the link to outlive the app: launcher or background work). */
-#define alertAlwaysInsistent 1
+#define alertAlwaysInsistent 0
 #define maxAlerts 16
 
 static Boolean gTreo;              /* HsExt present (HsExtCommon.h:189) */
