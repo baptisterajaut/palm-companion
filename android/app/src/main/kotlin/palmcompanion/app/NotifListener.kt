@@ -71,8 +71,9 @@ class NotifListener : NotificationListenerService() {
             val self = x.getParcelable(Notification.EXTRA_MESSAGING_PERSON, Person::class.java)?.name?.toString() ?: ""
             return list.map { m ->
                 val sender = m.senderPerson?.name?.toString() ?: self
-                // toString(): a Spanned text's hashCode may cover its spans, not stable across processes.
-                "${m.timestamp}/$sender/${m.text?.toString().hashCode()}" to
+                // Persisted (Hub): a hash, so neither the sender nor the text lands on disk. toString(): a Spanned
+                // text's hashCode may cover its spans, not stable across processes.
+                "${m.timestamp}/${(sender + "\u0000" + m.text?.toString()).hashCode()}" to
                     Notif(app, conversation, sender, m.timestamp / 1000, canReply, m.text?.toString() ?: "")
             }
         }

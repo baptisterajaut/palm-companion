@@ -20,7 +20,8 @@ data class Notif(
  * Maps Android notifications to Palm ids. One Android notification (its key) can hold several items:
  * a messaging notification gives one item per message, so the Palm keeps each message in its history.
  * Items are keyed by (notification key, item key); an item keeps its id for as long as its notification lives,
- * across app restarts too when the caller persists [export] and restores it with [import].
+ * across app restarts too when the caller persists [export] and restores it with [import]. Only keys and ids are
+ * persisted, never notification content: a restored item gets its content back when Android re-posts it.
  * Not thread-safe: the caller serialises access.
  */
 class NotifStore(nextId: Long) {
@@ -28,7 +29,7 @@ class NotifStore(nextId: Long) {
     var nextId = nextId
         private set
 
-    private class Entry(val id: Long, var notif: Notif)
+    private class Entry(val id: Long, var notif: Notif?) // null: restored by import, content not known yet
 
     private val byKey = LinkedHashMap<String, LinkedHashMap<String, Entry>>()
     private val keyById = HashMap<Long, String>()
@@ -73,10 +74,11 @@ class NotifStore(nextId: Long) {
     /** The Android notification key behind Palm id [id], if still active. */
     fun keyOf(id: Long): String? = keyById[id]
 
-    /** Every active item, oldest notification first. */
-    fun snapshot(): List<Pair<Long, Notif>> = byKey.values.flatMap { m -> m.values.map { it.id to it.notif } }
+    /** Every active item whose content is known, oldest notification first. */
+    fun snapshot(): List<Pair<Long, Notif>> =
+        byKey.values.flatMap { m -> m.values.mapNotNull { e -> e.notif?.let { e.id to it } } }
 
-    /** The whole store ([nextId] and every item with its content), for the caller to persist. */
+    /** [nextId] and every (notification key, item key, id), without content, for the caller to persist. */
     fun export(): ByteArray {
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).run {
@@ -88,10 +90,6 @@ class NotifStore(nextId: Long) {
                 for ((itemKey, e) in entries) {
                     writeStr(itemKey)
                     writeLong(e.id)
-                    with(e.notif) {
-                        writeStr(app); writeStr(conversation); writeStr(sender)
-                        writeLong(posted); writeBoolean(canReply); writeStr(body)
-                    }
                 }
             }
         }
@@ -108,14 +106,14 @@ class NotifStore(nextId: Long) {
                 repeat(readInt()) {
                     val itemKey = readStr()
                     val id = readLong()
-                    entries[itemKey] = Entry(id, Notif(readStr(), readStr(), readStr(), readLong(), readBoolean(), readStr()))
+                    entries[itemKey] = Entry(id, null)
                     store.keyById[id] = key
                 }
             }
             store
         }
 
-        // Length-prefixed UTF-8: writeUTF caps strings at 64 KB, a long e-mail body can exceed it.
+        // Length-prefixed UTF-8 (writeUTF caps strings at 64 KB).
         private fun DataOutputStream.writeStr(s: String) {
             val b = s.toByteArray()
             writeInt(b.size)
