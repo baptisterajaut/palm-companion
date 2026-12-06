@@ -1374,13 +1374,27 @@ static Boolean AppHandleEvent(EventType *e)
 	return true;
 }
 
+static Boolean gMenuUp; /* from menuOpenEvent until the form's window is entered again */
+
 /* False while a menu (or anything else with its own window) is up over the form. MenuHandleEvent did not take
- * the 5-way with the menu open (2026-12-06): the keys reached the list behind it. */
+ * the 5-way with the menu open (2026-12-06): the keys reached the list behind it. Measured on the Treo: the
+ * form's winExitEvent comes after the first key with the menu open, so menuOpenEvent marks it first. */
 static Boolean FormInFront(void)
 {
 	FormType *frm = FrmGetActiveForm();
 
-	return frm && WinGetActiveWindow() == FrmGetWindowHandle(frm);
+	return frm && !gMenuUp && WinGetActiveWindow() == FrmGetWindowHandle(frm);
+}
+
+static void TrackMenu(const EventType *e)
+{
+	FormType *frm = FrmGetActiveForm();
+
+	if (e->eType == menuOpenEvent)
+		gMenuUp = true;
+	else if ((e->eType == winEnterEvent && frm && e->data.winEnter.enterWindow == FrmGetWindowHandle(frm)) ||
+	         e->eType == menuEvent || e->eType == frmOpenEvent)
+		gMenuUp = false; /* menuEvent, frmOpenEvent: the menu is gone for sure, the 5-way never stays stuck */
 }
 
 /* 5-way and arrow keys go to the form before the system: SysHandleEvent may take them for its own focus
@@ -1445,6 +1459,7 @@ static void AppEventLoop(void)
 			cleared = true;
 		}
 		TraceEvent(&e);
+		TrackMenu(&e);
 		if (e.eType == keyDownEvent && IsNavKey(&e) && !FormInFront()) {
 			/* a menu is open: the 5-way is its own (or the system's), never the form's behind it */
 			if (!MenuHandleEvent(NULL, &e, &err))
