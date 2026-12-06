@@ -1123,7 +1123,7 @@ static Boolean DetailHandleEvent(EventType *e)
 	case keyDownEvent:
 		/* up/down scroll the messages; down at the bottom goes into the reply field, up leaves it. Left/right
 		 * move the cursor in a reply being typed, else go back and to the next unread conversation. Center and
-		 * Enter send. Typing outside the field types into it. */
+		 * Enter send, Alt+Enter is a new line. Typing outside the field types into it. */
 		inField = gReplyId && FrmGetFocus(frm) == FrmGetObjectIndex(frm, DetailReply);
 		c = e->data.keyDown.chr;
 		if (KeyUp(e)) {
@@ -1151,6 +1151,11 @@ static Boolean DetailHandleEvent(EventType *e)
 		if (KeyRight(e)) {
 			NextUnreadHere(frm);
 			return true;
+		}
+		if ((c == chrLineFeed || c == chrCarriageReturn) && (e->data.keyDown.modifiers & optionKeyMask)) {
+			if (!inField && gReplyId) /* Alt+Enter: a new line in the reply */
+				FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
+			return false;
 		}
 		if (KeyCenter(e) || c == chrLineFeed || c == chrCarriageReturn) {
 			Reply(frm);
@@ -1403,7 +1408,7 @@ static void TraceEvent(const EventType *e)
 	gTrace[sizeof(gTrace) - 2] = c;
 }
 
-static void Probe(void)
+static void Probe(const EventType *e)
 {
 	Char s[64];
 	RectangleType r;
@@ -1413,8 +1418,9 @@ static void Probe(void)
 	for (i = 0; i < sizeof(gTrace) - 1; i++)
 		if (!gTrace[i])
 			gTrace[i] = '.';
-	StrPrintF(s, "%s f%d a%lx w%lx m%lx", gTrace, FormInFront(), (UInt32)WinGetActiveWindow(),
-	          (UInt32)(frm ? FrmGetWindowHandle(frm) : 0), (UInt32)MenuGetActiveMenu());
+	StrPrintF(s, "%s f%d a%lx w%lx m%lx k%x/%x", gTrace, FormInFront(), (UInt32)WinGetActiveWindow(),
+	          (UInt32)(frm ? FrmGetWindowHandle(frm) : 0), (UInt32)MenuGetActiveMenu(), e->data.keyDown.chr,
+	          e->data.keyDown.modifiers);
 	RctSetRectangle(&r, 0, 149, 160, 11);
 	WinEraseRectangle(&r, 0);
 	FntSetFont(stdFont);
@@ -1449,8 +1455,9 @@ static void AppEventLoop(void)
 		} else if (!SysHandleEvent(&e) && !MenuHandleEvent(NULL, &e, &err) && !AppHandleEvent(&e)) {
 			FrmDispatchEvent(&e);
 		}
-		if (e.eType == keyDownEvent && IsNavKey(&e))
-			Probe(); /* after the key's handling, so a list redraw does not cover it */
+		if (e.eType == keyDownEvent && (IsNavKey(&e) || e.data.keyDown.chr == chrLineFeed ||
+		                                e.data.keyDown.chr == chrCarriageReturn))
+			Probe(&e); /* after the key's handling, so a list redraw does not cover it */
 		if (cleared && !EvtEventAvail()) {
 			cleared = false;
 			if (!gNote[0])
