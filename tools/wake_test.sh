@@ -16,7 +16,7 @@ set -u
 TREO=${TREO:?usage: TREO=<treo-bdaddr> $0}
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 step="${1:-}"
-case "$step" in A|B|C) ;; *) sed -n '2,12p' "$0"; exit 1 ;; esac
+case "$step" in A|B|C) ;; *) sed -n '2,13p' "$0"; exit 1 ;; esac
 [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] || { echo "run with sudo"; exit 1; }
 
 uid="$SUDO_UID"
