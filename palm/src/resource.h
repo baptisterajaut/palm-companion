@@ -39,6 +39,7 @@
 #define PrefsCancelBtn   1304
 
 #define InfoAlert        2000
+#define DeleteAlert      2003 /* 0 = Annuler (focused), 1 = Supprimer */
 #define ClearAlert       2002 /* 0 = Annuler (the focused one: a 5-way press does not wipe), 1 = Effacer */
 #define NotifAlert       2001 /* the popup over other apps: 0 = Voir, 1 = Fermer */
 

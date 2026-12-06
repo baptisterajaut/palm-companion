@@ -937,8 +937,8 @@ static void Reply(FormType *frm)
 
 /* ---- thread actions ---- */
 
-/* Deletes the thread: its notifications still on the phone are dismissed there, then it leaves the Palm, draft
- * included. Nothing is deleted if the phone's action queue is full.
+/* Deletes the thread once the user confirms: its notifications still on the phone are dismissed there, then it
+ * leaves the Palm, draft included. Nothing is deleted if the phone's action queue is full. False if not deleted.
  * CBA: if the Palm reconnects before the dismissals reach the phone, its state dump brings the thread back. */
 static Boolean DeleteThread(UInt32 key)
 {
@@ -947,8 +947,15 @@ static Boolean DeleteThread(UInt32 key)
 	MemHandle h;
 	UInt32 id;
 	Boolean active, queued = true;
+	Char name[32];
 
 	n = ThreadMembers(gDb, key, idx, THREAD_MSG_MAX);
+	if (!n || !(h = StoreLock(gDb, idx[0], &v)))
+		return false;
+	Copy(name, ThreadName(&v), sizeof(name));
+	MemHandleUnlock(h);
+	if (FrmCustomAlert(DeleteAlert, name, "", "") != 1)
+		return false;
 	for (i = 0; i < n && queued; i++) {
 		h = StoreLock(gDb, idx[i], &v);
 		if (!h)
@@ -1239,10 +1246,11 @@ static Boolean DetailHandleEvent(EventType *e)
 		break;
 	case menuEvent:
 		if (e->data.menu.itemID == MenuDismiss) {
-			fld = GetObject(frm, DetailReply);
-			FldDelete(fld, 0, FldGetTextLength(fld)); /* or the form's close would keep it as a draft */
-			if (DeleteThread(gThreadKey))
+			if (DeleteThread(gThreadKey)) {
+				fld = GetObject(frm, DetailReply);
+				FldDelete(fld, 0, FldGetTextLength(fld)); /* or the form's close would keep it as a draft */
 				FrmGotoForm(MainForm);
+			}
 			return true;
 		}
 		break;

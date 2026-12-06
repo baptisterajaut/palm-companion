@@ -105,6 +105,15 @@ BEGIN
   BUTTONS "OK"
 END
 
+ALERT ID DeleteAlert
+CONFIRMATION
+DEFAULTBUTTON 0
+BEGIN
+  TITLE "Supprimer le fil"
+  MESSAGE "Supprimer « ^1 » du Palm ? Ses notifications seront aussi effacées du téléphone."
+  BUTTONS "Annuler" "Supprimer"
+END
+
 ALERT ID ClearAlert
 CONFIRMATION
 DEFAULTBUTTON 0
