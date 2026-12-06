@@ -1,6 +1,8 @@
 /* Palm Companion: the phone's notifications on the Palm, with quick replies.
  * Main form: status line and notification history. Detail form: one notification, reply, dismiss. */
 #include <PalmOS.h>
+#include <HsNavCommon.h> /* HsExt.h uses its types without including it */
+#include <HsExt.h>
 
 #include "app.h"
 #include "link.h"
@@ -10,9 +12,8 @@
 
 #define unixToPalm 2082844800UL /* seconds from 1904-01-01 to 1970-01-01 */
 
-/* Treo: broadcast after the sleep request; deferring it gives "REM sleep", screen off while the app keeps
- * running (PalmOne/Incs/common/system/HsCreators.h:472-484, sample PalmOne/Samples/_REMTimer). */
-#define hsNotifyRemSleepRequestEvent 'REMq'
+/* Treo: hsNotifyRemSleepRequestEvent is broadcast after the sleep request; deferring it gives "REM sleep",
+ * screen off while the app keeps running (HsCreators.h:472-484, sample PalmOne/Samples/_REMTimer). */
 
 typedef struct {
 	BtLibDeviceAddressType phone;
@@ -374,6 +375,20 @@ void pc_host_time(uint32_t now, int32_t tz)
 		TimSetSeconds(palm);
 }
 
+/* Treo vibrator and LED (HsExt.h:572); AttnDoSpecialEffects does nothing on the Treo 650 (tried 2026-12-06). */
+static void Buzz(void)
+{
+	UInt16 state = kIndicatorAlertSMS;
+	UInt32 version;
+
+	if (FtrGet(hsFtrCreator, hsFtrIDVersion, &version) != errNone)
+		return; /* not a Treo (the emulator's Tungsten E2): no HsExt traps (HsExtCommon.h:189) */
+
+	HsIndicatorState(2, kIndicatorTypeVibrator, &state);
+	state = kIndicatorAlertSMS;
+	HsIndicatorState(3, kIndicatorTypeLed, &state);
+}
+
 void pc_host_notif(uint32_t id, const char *app, const char *conversation, const char *sender, uint32_t posted,
                    uint8_t canReply, const char *body)
 {
@@ -384,7 +399,7 @@ void pc_host_notif(uint32_t id, const char *app, const char *conversation, const
 	/* A notification arriving live (not the state dump) buzzes the Palm. Also tells whether this code runs
 	 * while the Treo sleeps with the link up. CBA: always on; a per-app or quiet-hours setting later. */
 	if (fresh)
-		AttnDoSpecialEffects(kAttnFlagsAlwaysVibrate | kAttnFlagsAlwaysLED);
+		Buzz();
 }
 
 void pc_host_notif_del(uint32_t id)

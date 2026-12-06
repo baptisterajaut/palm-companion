@@ -11,7 +11,10 @@ NAME     = Palm Companion
 CREATOR  = PaPa
 
 CC       = m68k-palmos-gcc
-CFLAGS   = -O2 -Wall
+# PalmOne (Treo) SDK: its headers include each other as <Common/System/...> and <68K/System/...> while the
+# directories are lowercase, so build/inc maps those names with symlinks.
+PALMONE  = /opt/palmdev/PalmOne/Incs
+CFLAGS   = -O2 -Wall -I$(BUILD)/inc -I$(PALMONE)/68k/system -I$(PALMONE)/common/system
 HOSTCC   = cc
 HOSTFLAGS = -std=c89 -pedantic -Wall -Wextra -Werror -Icore -Itest
 
@@ -23,7 +26,11 @@ TESTS    = $(filter-out test/palm_selftest.c,$(wildcard test/*.c))
 
 all: $(BUILD)/$(APP).prc
 
-$(BUILD)/%.o: %.c $(wildcard src/*.h core/*.h)
+$(BUILD)/inc/Common/System $(BUILD)/inc/68K/System:
+	@mkdir -p $(dir $@)
+	ln -sfn $(PALMONE)/$(if $(findstring 68K,$@),68k,common)/system $@
+
+$(BUILD)/%.o: %.c $(wildcard src/*.h core/*.h) | $(BUILD)/inc/Common/System $(BUILD)/inc/68K/System
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -Isrc -Icore -c $< -o $@
 
