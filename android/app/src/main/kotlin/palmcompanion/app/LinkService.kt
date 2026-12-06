@@ -7,6 +7,7 @@ import android.app.Service
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
+import android.companion.CompanionDeviceManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
@@ -73,6 +74,12 @@ class LinkService : Service() {
                 setStatus("En attente du Palm")
                 while (true) {
                     val sock = srv.accept()
+                    if (!associated(sock.remoteDevice.address)) {
+                        // Notifications (one-time codes included) only go to a device the user associated.
+                        Hub.log("refused unassociated device ${sock.remoteDevice.address}")
+                        closeQuietly(sock)
+                        continue
+                    }
                     closeQuietly(client) // a new Palm connection replaces the old one
                     client = sock
                     Thread({ serve(sock) }, "spp-session").start()
@@ -135,6 +142,11 @@ class LinkService : Service() {
             if (client === sock) setStatus("Palm déconnecté")
         }
     }
+
+    /** True if [address] is one of this app's companion device associations (the Treo, or a test PC). */
+    private fun associated(address: String) =
+        getSystemService(CompanionDeviceManager::class.java).myAssociations
+            .any { it.deviceMacAddress?.toString().equals(address, ignoreCase = true) }
 
     /** Runs [act] on the Android notification behind Palm id [id]; refused for good if it is gone. */
     private fun withKey(id: Long, act: (NotifListener, String) -> Unit) {

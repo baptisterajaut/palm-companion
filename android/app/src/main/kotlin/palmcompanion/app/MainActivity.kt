@@ -141,8 +141,9 @@ class MainActivity : Activity() {
     private fun refresh() {
         val bt = if (granted(Manifest.permission.BLUETOOTH_CONNECT)) "ok" else "à autoriser"
         val access = if (Hub.listener != null) "ok" else "à autoriser"
-        val treo = cdm.myAssociations.firstOrNull()?.deviceMacAddress?.toString()?.uppercase() ?: "non associé"
-        status.text = "${Hub.status}\nTreo : $treo\nBluetooth : $bt · Accès notifications : $access"
+        val devices = cdm.myAssociations.mapNotNull { it.deviceMacAddress?.toString()?.uppercase() }
+        val treo = devices.joinToString().ifEmpty { "aucun (le Palm sera refusé)" }
+        status.text = "${Hub.status}\nAppareils associés : $treo\nBluetooth : $bt · Accès notifications : $access"
     }
 
     /** The allowlist: every launchable app, checked when relayed. Hidden while everything is relayed. */
