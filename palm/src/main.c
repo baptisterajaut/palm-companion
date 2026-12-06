@@ -427,7 +427,7 @@ static void PlayMessageTone(void)
 	err = TonesLibGetSoundPrefs(gTones, soundPrefTypeSMS, &p);
 	HsAttrGet(hsAttrRingSwitch, 0, &ring);
 	loud = ring == hsAttrRingSwitchLoud;
-	StrPrintF(gToneDiag, "p%x a%u L%u v%u %u%u", err, (UInt16)p.tonePrefs.smsSoundPrefs.msgAlert, (UInt16)loud,
+	StrPrintF(gToneDiag, "p%x a%uL%uv%u %u%u", err, (UInt16)p.tonePrefs.smsSoundPrefs.msgAlert, (UInt16)loud,
 	          (UInt16)p.soundOnVolume, (UInt16)p.soundOnVibrate, (UInt16)p.soundOffVibrate);
 	if (err || !p.tonePrefs.smsSoundPrefs.msgAlert)
 		return;
@@ -852,7 +852,7 @@ static void AppEventLoop(void)
 		if (gAsleepShown != gAsleepCount && DisplayOn()) {
 			Char msg[48];
 			gAsleepShown = gAsleepCount;
-			StrPrintF(msg, "%u \xe9\x63ran \xe9teint, %s", gAsleepCount, gToneDiag);
+			StrPrintF(msg, "%u %s", gAsleepCount, gToneDiag);
 			SetStatus(msg);
 		}
 		if (gDirty)
