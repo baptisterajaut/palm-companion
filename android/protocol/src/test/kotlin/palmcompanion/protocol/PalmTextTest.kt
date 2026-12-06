@@ -22,6 +22,12 @@ class PalmTextTest {
     }
 
     @Test
+    fun invisibleDropped() {
+        // bidi marks, isolates and zero-width chars (Telegram), stray controls; tab and line breaks stay
+        assertEquals("ab\tc\r\nd", PalmText.decode(PalmText.encode("\u200Fa\u2068b\u2069\t\u200Bc\r\n\u0007d")))
+    }
+
+    @Test
     fun emoji() {
         assertEquals("ok :) <3 (y)", PalmText.decode(PalmText.encode("ok 🙂 ❤️ 👍🏽")))
         assertEquals("?", PalmText.decode(PalmText.encode("🦖")))

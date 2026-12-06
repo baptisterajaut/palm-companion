@@ -174,7 +174,7 @@ class LinkService : Service() {
 
     /** Runs [act] on the Android notification behind Palm id [id]; refused for good if it is gone. */
     private fun withKey(id: Long, act: (NotifListener, String) -> Unit) {
-        val key = Hub.store.keyOf(id) ?: return Hub.log("action on unknown id $id")
+        val key = Hub.keyOf(id) ?: return Hub.log("action on unknown id $id")
         val l = Hub.listener ?: return Hub.log("notification access not granted")
         act(l, key)
     }

@@ -24,7 +24,10 @@ object PalmText {
 
     /** Code points dropped without trace: emoji joiners, variation selectors, skin tones, NUL. */
     private fun invisible(cp: Int) =
-        cp == 0 || cp == 0x200D || cp == 0x200B || cp in 0xFE00..0xFE0F || cp in 0x1F3FB..0x1F3FF ||
+        // FORMAT: zero-width and bidi marks (Telegram inserts some); CONTROL but tab and line breaks
+        Character.getType(cp) == Character.FORMAT.toInt() ||
+            (Character.getType(cp) == Character.CONTROL.toInt() && cp != 9 && cp != 10 && cp != 13) ||
+            cp in 0xFE00..0xFE0F || cp in 0x1F3FB..0x1F3FF ||
             Character.getType(cp) == Character.NON_SPACING_MARK.toInt() // a mark NFC could not attach
 
     /** Converts to Palm bytes: cp1252 when possible, else accents stripped, else a stand-in, else '?'. */

@@ -65,7 +65,6 @@ typedef struct {
 static UInt32 gThreadKey;       /* thread shown by DetailForm */
 static UInt32 gOpenKey;         /* thread DetailForm was opened on: its draft is saved under it at close */
 static Boolean gNewBelow;       /* new messages arrived under the scrolled-up view */
-static Boolean gHadReply;       /* the thread took replies once (its notification is gone now) */
 static UInt16 gBtnSel;          /* the button the 5-way selected (DetailReplyBtn, DetailBackBtn), 0 if none */
 static MemHandle gThreadText;   /* per message: "who<TAB>when", NUL, body, NUL */
 static MsgLine gLines[LINES_MAX];
@@ -604,12 +603,12 @@ static void BuildThread(FormType *frm)
 	MemHandle h;
 	RectangleType r;
 	Char *p, *s, when[longDateStrLength + 1];
-	Boolean mine;
+	Boolean mine, replyActive;
 
 	MsgBounds(frm, &r);
 	n = ThreadMembers(gDb, gThreadKey, idx, THREAD_MSG_MAX);
 	gReplyId = 0;
-	gHadReply = false;
+	replyActive = false;
 	gLineCount = 0;
 	for (i = 0; i < n; i++) {
 		h = StoreLock(gDb, idx[i], &v);
@@ -619,9 +618,12 @@ static void BuildThread(FormType *frm)
 			Copy(gHeadName, ThreadName(&v), 31); /* the title placeholder's length (FrmCopyTitle) */
 			Copy(gHeadApp, v.app, sizeof(gHeadApp));
 		}
-		if ((v.hdr->flags & NF_REPLY) && !(v.hdr->flags & NF_MINE))
-			gHadReply = true;
-		if (!gReplyId && (v.hdr->flags & NF_REPLY) && (v.hdr->flags & NF_ACTIVE) && !(v.hdr->flags & NF_MINE)) {
+		/* the reply goes to the newest message that took one, still on the phone if any: once gone, the phone
+		 * replies with the action it kept (NotifListener.replyActions). CBA: if it kept none, the reply is lost
+		 * silently (ACKed all the same) */
+		if ((v.hdr->flags & NF_REPLY) && !(v.hdr->flags & NF_MINE) && v.hdr->id &&
+		    (!gReplyId || (!replyActive && (v.hdr->flags & NF_ACTIVE)))) {
+			replyActive = (v.hdr->flags & NF_ACTIVE) != 0;
 			gReplyId = v.hdr->id;
 			gReplyThread = v.hdr->thread;
 			Copy(gReplyApp, v.app, sizeof(gReplyApp));
@@ -745,7 +747,7 @@ static void DrawDetailTitle(void)
 /* Where the reply field would be, why there is none. */
 static void DrawNoReply(void)
 {
-	const Char *s = gHadReply ? "R\xe9ponse impossible : effac\xe9\x65" : "Pas de r\xe9ponse rapide";
+	const Char *s = "Pas de r\xe9ponse rapide";
 
 	if (gReplyId)
 		return;

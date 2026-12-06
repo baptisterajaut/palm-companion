@@ -92,8 +92,21 @@ object Hub {
     }
 
     fun remove(key: String) = synchronized(lock) {
-        removed(store.remove(key))
+        val ids = store.remove(key)
+        ids.forEach { goneKeys[it] = key }
+        removed(ids)
     }
+
+    /**
+     * Ids of notifications gone from the phone, with their key: a Palm reply to one can still use the reply action
+     * NotifListener kept (WhatsApp cancels its notification once replied to). CBA: memory only, the last 256.
+     */
+    private val goneKeys = object : LinkedHashMap<Long, String>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, String>?) = size > 256
+    }
+
+    /** The Android notification key behind Palm id [id], the notification still there or gone. */
+    fun keyOf(id: Long): String? = synchronized(lock) { store.keyOf(id) ?: goneKeys[id] }
 
     /** [activeKeys] are all the phone's active notifications: forget the others, gone while we were not listening. */
     fun prune(activeKeys: Set<String>) = synchronized(lock) {

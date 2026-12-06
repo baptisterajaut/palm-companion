@@ -32,8 +32,17 @@ class NotifListener : NotificationListenerService() {
         }
     }
 
+    /**
+     * Reply actions by notification key, kept after the notification goes (Hub.keyOf): an app may cancel its
+     * notification once replied to while its action still works. CBA: memory only, the last 32.
+     */
+    private val replyActions = object : LinkedHashMap<String, Notification.Action>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Notification.Action>?) = size > 32
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (!relayed(sbn)) return
+        replyAction(sbn.notification)?.let { synchronized(replyActions) { replyActions[sbn.key] = it } }
         val items = extract(sbn)
         if (items.isNotEmpty()) Hub.update(sbn.key, items)
     }
@@ -46,7 +55,9 @@ class NotifListener : NotificationListenerService() {
         val n = sbn.notification
         // Our own test notification always goes through: it is there to test, whatever apps are picked.
         val test = sbn.packageName == packageName && n.channelId == TestNotif.CHANNEL
+        // CATEGORY_PROGRESS: uploads and downloads (WhatsApp's media sends are not flagged ongoing)
         return n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_GROUP_SUMMARY) == 0 &&
+            n.category != Notification.CATEGORY_PROGRESS &&
             (test || sbn.packageName != packageName && Hub.relays(sbn.packageName))
     }
 
@@ -110,17 +121,18 @@ class NotifListener : NotificationListenerService() {
 
     /** Sends [text] through the notification's quick-reply action. */
     fun reply(key: String, text: String) {
-        val sbn = find(key) ?: return Hub.log("reply: notification gone")
-        val action = replyAction(sbn.notification) ?: return Hub.log("reply: no reply action")
+        val live = find(key)?.let { replyAction(it.notification) }
+        val action = live ?: synchronized(replyActions) { replyActions[key] }
+            ?: return Hub.log("reply: no reply action")
         val inputs = action.remoteInputs
         val results = Bundle().apply { inputs.filter { it.allowFreeFormInput }.forEach { putCharSequence(it.resultKey, text) } }
         val intent = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         RemoteInput.addResultsToIntent(inputs, intent, results)
         try {
             action.actionIntent.send(this, 0, intent)
-            Hub.log("reply sent")
+            Hub.log(if (live != null) "reply sent" else "reply sent with the kept action (notification gone)")
         } catch (e: PendingIntent.CanceledException) {
-            Hub.log("reply: intent cancelled")
+            Hub.log(if (live != null) "reply: intent cancelled" else "reply: kept action refused (notification gone)")
         }
     }
 
