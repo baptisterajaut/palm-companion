@@ -17,7 +17,7 @@ The build expects prc-tools-remix, PilRC, and the Palm OS 5r3 and PalmOne SDKs u
 palmdev-prep -d sdk-5r3
 ```
 
-On Ubuntu 24.04, `ci/palm-toolchain.sh` installs the same set, pinned, the way CI does.
+On Ubuntu 24.04, `sudo ci/palm-toolchain.sh <pilrc-3.2-linux-x64.tar.xz>` installs the same set, pinned, the way CI does; the PilRC tarball comes from the `deps` release or from `ci/build-deps.sh`.
 
 ```sh
 make -C palm        # palm/build/companion*.prc
