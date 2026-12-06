@@ -44,7 +44,10 @@ object Hub {
         l.requestUnbind()
     }
 
-    /** Last connection state, for the settings screen, in the UI language (set from init on). */
+    /**
+     * Last connection state, for the settings screen, in the UI language (set from init on).
+     * CBA: resolved when set, so a language change shows from the next link event; keep a resource id if that matters.
+     */
     @Volatile
     var status: String = ""
 
