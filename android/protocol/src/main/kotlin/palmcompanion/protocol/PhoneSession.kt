@@ -97,7 +97,8 @@ class PhoneSession(private val host: Host) {
                 PalmText.truncate(PalmText.encode(n.app), SHORT_FIELD),
                 PalmText.truncate(PalmText.encode(n.conversation), SHORT_FIELD),
                 PalmText.truncate(PalmText.encode(n.sender), SHORT_FIELD),
-                PalmText.encode(n.posted.toString()), PalmText.encode(if (n.canReply) "r" else ""),
+                PalmText.encode(n.posted.toString()),
+                PalmText.encode((if (n.canReply) "r" else "") + (if (n.mine) "m" else "")),
             )
             val room = Proto.MAX_LINE - 1 - head.sumOf { PalmText.wireSize(it) } - head.size // tabs
             return head + PalmText.truncate(PalmText.encode(n.body), room)

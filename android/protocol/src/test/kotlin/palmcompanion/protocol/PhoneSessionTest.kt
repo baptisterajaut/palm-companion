@@ -49,6 +49,7 @@ class PhoneSessionTest {
         s.posted(8, msg)
         s.removed(7)
         assertEquals(listOf("NOTIF\t8\tWhatsApp\tFamille\tMaman\t1700000000\tr\tTu viens dîner ?", "NOTIF_DEL\t7"), h.out.drop(4))
+        assertEquals("rm", String(PhoneSession.notifLine(9, msg.copy(mine = true))[6]))
     }
 
     @Test

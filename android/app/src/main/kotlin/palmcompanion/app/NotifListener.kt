@@ -74,7 +74,8 @@ class NotifListener : NotificationListenerService() {
                 // Persisted (Hub): a hash, so neither the sender nor the text lands on disk. toString(): a Spanned
                 // text's hashCode may cover its spans, not stable across processes.
                 "${m.timestamp}/${(sender + "\u0000" + m.text?.toString()).hashCode()}" to
-                    Notif(app, conversation, sender, m.timestamp / 1000, canReply, m.text?.toString() ?: "")
+                    Notif(app, conversation, sender, m.timestamp / 1000, canReply, m.text?.toString() ?: "",
+                        mine = m.senderPerson == null)
             }
         }
         val body = (x.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: x.getCharSequence(Notification.EXTRA_TEXT))

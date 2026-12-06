@@ -14,6 +14,7 @@ data class Notif(
     val posted: Long, // unix seconds
     val canReply: Boolean,
     val body: String,
+    val mine: Boolean = false, // the phone owner's own message (a reply), NOTIF flag "m"
 )
 
 /**
