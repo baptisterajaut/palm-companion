@@ -6,9 +6,6 @@
  * back to page up/down (palmOneNavigator.h:242-330); arrow chars are taken too (a focused field may get them). */
 #include <PalmOS.h>
 #include <palmOneNavigator.h>
-#include <HsNavCommon.h> /* HsExt.h uses its types without including it */
-#include <HsExt.h>
-#include <HsKeyTypes.h>
 
 #include "app.h"
 #include "engine.h"
@@ -1115,25 +1112,6 @@ static void FocusReply(FormType *frm)
 	FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
 }
 
-/* Enter with Alt or Shift held: a new line. The Treo puts neither in the key's modifiers (Alt+Enter came as a
- * plain Enter, 2026-12-06); its keyboard state is asked instead. CBA: the title shows that state on each Enter
- * until it is confirmed on the device. */
-static Boolean NewLineEnter(const EventType *e)
-{
-	Boolean caps = false, num = false, optLock = false, autoShift = false;
-	UInt16 temp = 0;
-	Char s[32];
-
-	if (e->data.keyDown.modifiers & (optionKeyMask | shiftKeyMask))
-		return true;
-	if (!gEng->treo)
-		return false;
-	HsGrfGetStateExt(&caps, &num, &optLock, &temp, &autoShift);
-	StrPrintF(s, "t%u o%u c%u a%u m%x", temp, optLock, caps, autoShift, e->data.keyDown.modifiers);
-	DrawTitleRight(s, false);
-	return temp == hsGrfTempShiftOpt || temp == grfTempShiftUpper || optLock;
-}
-
 static Boolean DetailHandleEvent(EventType *e)
 {
 	FormType *frm = FrmGetActiveForm();
@@ -1176,8 +1154,9 @@ static Boolean DetailHandleEvent(EventType *e)
 	case keyDownEvent:
 		/* up/down scroll the messages; down at the bottom goes into the reply field, then to the buttons
 		 * (left/right between them, center or Enter presses), up comes back. Left/right move the cursor in a
-		 * reply being typed, else go back and to the next unread conversation. Center and Enter send,
-		 * Alt+Enter or Shift+Enter is a new line. Typing outside the field types into it. */
+		 * reply being typed, else go back and to the next unread conversation. Center sends; Enter is a new
+		 * line (the Treo gives no way to tell Alt+Enter from Enter, 2026-12-06). Typing outside the field types
+		 * into it. */
 		inField = gReplyId && FrmGetFocus(frm) == FrmGetObjectIndex(frm, DetailReply);
 		c = e->data.keyDown.chr;
 		if (gBtnSel) {
@@ -1230,16 +1209,7 @@ static Boolean DetailHandleEvent(EventType *e)
 			NextUnreadHere(frm);
 			return true;
 		}
-		if ((c == chrLineFeed || c == chrCarriageReturn) && NewLineEnter(e)) {
-			/* inserted here: the field did nothing with an Alt+Enter it was passed (Treo, 2026-12-06) */
-			if (gReplyId) {
-				if (!inField)
-					FocusReply(frm);
-				FldInsert(GetObject(frm, DetailReply), "\n", 1);
-			}
-			return true;
-		}
-		if (KeyCenter(e) || c == chrLineFeed || c == chrCarriageReturn) {
+		if (KeyCenter(e)) {
 			Reply(frm);
 			return true;
 		}
