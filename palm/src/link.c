@@ -1,0 +1,106 @@
+/* Bluetooth serial link. See link.h.
+ * SrmExtOpen with BtVdOpenParams runs the SDP lookup for the serial port UUID and the RFCOMM
+ * connection itself (BtCommVdrv.h, sdk-5r3/include/Extensions/Bluetooth). */
+#include <BtCommVdrv.h>
+
+#include "link.h"
+
+static UInt16 port;
+static Boolean open_;
+
+Err LinkPickPhone(BtLibDeviceAddressType *addr)
+{
+	UInt16 ref;
+	Err err;
+
+	err = SysLibFind(btLibName, &ref);
+	if (err)
+		err = SysLibLoad(sysFileTLibrary, sysFileCBtLib, &ref);
+	if (err)
+		return err;
+	err = BtLibOpen(ref, false);
+	if (err)
+		return err;
+	err = BtLibDiscoverSingleDevice(ref, "Choisir le t\xe9l\xe9phone", NULL, 0, addr, false, false);
+	BtLibClose(ref);
+	return err;
+}
+
+Err LinkOpen(const BtLibDeviceAddressType *addr)
+{
+	SrmOpenConfigType config;
+	BtVdOpenParams bt;
+	BtLibSdpUuidType spp;
+	Err err;
+
+	if (open_)
+		return errNone;
+	MemSet(&spp, sizeof(spp), 0);
+	spp.size = btLibUuidSize16;
+	spp.UUID[0] = 0x11; /* Serial Port service class, 0x1101 */
+	spp.UUID[1] = 0x01;
+	MemSet(&bt, sizeof(bt), 0);
+	bt.role = btVdClient;
+	bt.u.client.remoteDevAddr = *addr;
+	bt.u.client.method = btVdUseUuidList;
+	bt.u.client.u.uuidList.tab = &spp;
+	bt.u.client.u.uuidList.len = 1;
+	/* CBA: authentication and encryption left to the phone, whose server socket requires both. */
+	MemSet(&config, sizeof(config), 0);
+	config.drvrDataP = (MemPtr)&bt;
+	config.drvrDataSize = sizeof(bt);
+	err = SrmExtOpen(sysFileCVirtRfComm, &config, sizeof(config), &port);
+	open_ = err == errNone;
+	return err;
+}
+
+void LinkClose(void)
+{
+	if (open_)
+		SrmClose(port);
+	open_ = false;
+}
+
+Boolean LinkIsOpen(void)
+{
+	return open_;
+}
+
+Int32 LinkRead(void *buf, UInt32 cap)
+{
+	UInt32 avail = 0, n;
+	Err err;
+
+	if (!open_)
+		return -1;
+	err = SrmReceiveCheck(port, &avail);
+	if (err) {
+		SrmClearErr(port);
+		LinkClose();
+		return -1;
+	}
+	if (!avail)
+		return 0;
+	n = SrmReceive(port, buf, avail < cap ? avail : cap, 0, &err);
+	if (err && err != serErrTimeOut) {
+		SrmClearErr(port);
+		LinkClose();
+		return -1;
+	}
+	return (Int32)n;
+}
+
+Boolean LinkSend(const void *buf, UInt32 len)
+{
+	Err err = errNone;
+
+	if (!open_)
+		return false;
+	SrmSend(port, buf, len, &err);
+	if (err) {
+		SrmClearErr(port);
+		LinkClose();
+		return false;
+	}
+	return true;
+}

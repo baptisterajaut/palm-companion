@@ -5,7 +5,7 @@
 
 #include "proto.h"
 
-#define PC_QUEUE_MAX 8    /* CBA: actions waiting for an ACK; the UI refuses more until the phone is back */
+#define PC_QUEUE_MAX 50   /* CBA: actions waiting for an ACK (~15 KB); the UI refuses more until the phone is back */
 #define PC_REPLY_MAX 300  /* reply bytes (cp1252); escaped, the REPLY line stays under PC_MAX_LINE */
 
 enum { PC_ACT_REPLY = 1, PC_ACT_DISMISS, PC_ACT_CALL };

@@ -1,36 +1,457 @@
-/* Phase 1 hello: one PilRC form, one button that checks the Bluetooth Library. */
+/* Palm Companion: the phone's notifications on the Palm, with quick replies.
+ * Main form: status line and notification history. Detail form: one notification, reply, dismiss. */
 #include <PalmOS.h>
-#include <BtLib.h>
 
+#include "app.h"
+#include "link.h"
 #include "resource.h"
+#include "session.h"
+#include "store.h"
 
-/* Looks up the Bluetooth Library and shows the result. Proves BtLib.h compiles
- * under prc-tools, and tells on the device whether the library is present.
- * SysLibFind only sees an already-loaded library: a miss is not a verdict.
- * CBA: no SysLibLoad/BtLibOpen fallback; phase 4 does the real open. */
-static void CheckBluetooth(void)
+#define unixToPalm 2082844800UL /* seconds from 1904-01-01 to 1970-01-01 */
+
+typedef struct {
+	BtLibDeviceAddressType phone;
+	UInt8 hasPhone;
+	UInt8 pad;
+	Int32 tzOffsetMin; /* last offset the phone gave, for showing times */
+} AppConfig;
+
+/* Statics, not locals: the Palm stack is only a few KB. */
+static pc_saved gSaved;
+static pc_session gSession;
+static pc_lines gLines;
+static AppConfig gConfig;
+static Char gStatus[48];
+static Boolean gDirty;          /* the store changed: redraw the list */
+static UInt32 gDetailId;        /* notification shown by DetailForm */
+static MemHandle gDetailRec;    /* its record, copied */
+static UInt8 gRx[256];
+static Boolean gAutoConnect;    /* connect once the main form is on screen */
+
+static void *GetObject(FormType *frm, UInt16 id)
 {
-	UInt16 refNum;
-	Err err;
-	Char msg[48];
-
-	err = SysLibFind(btLibName, &refNum);
-	if (err == errNone)
-		StrPrintF(msg, "BtLib found, refNum %u", refNum);
-	else
-		StrPrintF(msg, "BtLib not loaded, err 0x%x", err);
-	FrmCustomAlert(InfoAlert, msg, "", "");
+	return FrmGetObjectPtr(frm, FrmGetObjectIndex(frm, id));
 }
 
-static Boolean MainFormHandleEvent(EventType *eventP)
+/* ---- persistence ---- */
+
+static void SaveSession(void)
 {
-	switch (eventP->eType) {
+	/* only the used part of the queue */
+	UInt16 size = (UInt16)((Char *)&gSaved.queue[gSaved.count] - (Char *)&gSaved);
+	PrefSetAppPreferences(appCreator, prefSession, prefVersion, &gSaved, size, true);
+}
+
+static void SaveConfig(void)
+{
+	PrefSetAppPreferences(appCreator, prefConfig, prefVersion, &gConfig, sizeof(gConfig), true);
+}
+
+static void LoadPrefs(void)
+{
+	UInt16 size = sizeof(gSaved);
+
+	MemSet(&gSaved, sizeof(gSaved), 0);
+	if (PrefGetAppPreferences(appCreator, prefSession, &gSaved, &size, true) != prefVersion)
+		MemSet(&gSaved, sizeof(gSaved), 0);
+	if (gSaved.count > PC_QUEUE_MAX)
+		gSaved.count = 0;
+	size = sizeof(gConfig);
+	MemSet(&gConfig, sizeof(gConfig), 0);
+	if (PrefGetAppPreferences(appCreator, prefConfig, &gConfig, &size, true) != prefVersion)
+		MemSet(&gConfig, sizeof(gConfig), 0);
+}
+
+/* ---- main form ---- */
+
+static void DrawStatus(void)
+{
+	RectangleType r;
+
+	if (FrmGetActiveFormID() != MainForm)
+		return;
+	RctSetRectangle(&r, 0, 15, 160, 12);
+	WinEraseRectangle(&r, 0);
+	FntSetFont(stdFont);
+	WinDrawTruncChars(gStatus, StrLen(gStatus), 2, 15, 156);
+}
+
+static void SetStatus(const Char *s)
+{
+	StrNCopy(gStatus, s, sizeof(gStatus) - 1);
+	gStatus[sizeof(gStatus) - 1] = 0;
+	DrawStatus();
+}
+
+/* "14:05" for today, the date otherwise. */
+static void FormatWhen(UInt32 posted, Char *out)
+{
+	DateTimeType when, now;
+
+	TimSecondsToDateTime(posted + unixToPalm + gConfig.tzOffsetMin * 60, &when);
+	TimSecondsToDateTime(TimGetSeconds(), &now);
+	if (when.year == now.year && when.month == now.month && when.day == now.day)
+		TimeToAscii((UInt8)when.hour, (UInt8)when.minute, (TimeFormatType)PrefGetPreference(prefTimeFormat), out);
+	else
+		DateToAscii((UInt8)when.month, (UInt8)when.day, (UInt16)when.year,
+		            (DateFormatType)PrefGetPreference(prefDateFormat), out);
+}
+
+/* Appends at most max bytes of src to dst. StrPrintF has no "%.30s". */
+static void Cat(Char *dst, const Char *src, UInt16 max)
+{
+	UInt16 n = StrLen(dst);
+
+	while (*src && max--)
+		dst[n++] = *src++;
+	dst[n] = 0;
+}
+
+static UInt16 LineLen(const Char *s)
+{
+	UInt16 n = 0;
+
+	while (s[n] && s[n] != '\n' && s[n] != '\r')
+		n++;
+	return n;
+}
+
+/* One history row: bullet if unread and still on the phone, who, what, when. */
+static void DrawRow(Int16 item, RectangleType *b, Char **unused)
+{
+	NotifView v;
+	MemHandle h = StoreLock((UInt16)item, &v);
+	Char when[longDateStrLength + 1], who[80];
+	Coord x = b->topLeft.x, w = b->extent.x, ww;
+	Boolean fresh;
+
+	(void)unused;
+	if (!h)
+		return;
+	fresh = (v.hdr->flags & NF_ACTIVE) && !(v.hdr->flags & NF_READ);
+	FormatWhen(v.hdr->posted, when);
+	FntSetFont(stdFont);
+	ww = FntCharsWidth(when, StrLen(when));
+	WinDrawChars(when, StrLen(when), x + w - ww, b->topLeft.y);
+	w -= ww + 3;
+	if (fresh)
+		WinDrawChars("\x95", 1, x, b->topLeft.y);
+	else if (v.hdr->flags & NF_ACTIVE)
+		WinDrawChars("-", 1, x + 1, b->topLeft.y);
+	x += 7;
+	w -= 7;
+	who[0] = 0;
+	if (*v.conversation && StrCompare(v.conversation, v.sender) != 0) {
+		Cat(who, v.conversation, 30);
+		Cat(who, "/", 1);
+		Cat(who, v.sender, 30);
+	} else {
+		Cat(who, *v.sender ? v.sender : v.app, 60);
+	}
+	Cat(who, ": ", 2);
+	FntSetFont(fresh ? boldFont : stdFont);
+	ww = FntCharsWidth(who, StrLen(who));
+	if (ww > w * 2 / 3)
+		ww = w * 2 / 3;
+	WinDrawTruncChars(who, StrLen(who), x, b->topLeft.y, ww);
+	FntSetFont(stdFont);
+	WinDrawTruncChars(v.body, LineLen(v.body), x + ww, b->topLeft.y, w - ww);
+	MemHandleUnlock(h);
+}
+
+static void RefreshList(Boolean draw)
+{
+	FormType *frm = FrmGetActiveForm();
+	ListType *lst;
+
+	gDirty = false;
+	if (FrmGetActiveFormID() != MainForm)
+		return;
+	lst = GetObject(frm, MainList);
+	LstSetListChoices(lst, NULL, (Int16)StoreCount());
+	LstSetSelection(lst, noListSelection);
+	if (draw)
+		LstDrawList(lst);
+}
+
+static void ShowConnectLabel(void)
+{
+	FormType *frm = FrmGetActiveForm();
+
+	if (FrmGetActiveFormID() == MainForm)
+		CtlSetLabel(GetObject(frm, MainConnectBtn), LinkIsOpen() ? "D\xe9\x63onnecter" : "Connecter");
+}
+
+/* ---- link ---- */
+
+static void LinkDown(const Char *why)
+{
+	LinkClose();
+	pc_session_stop(&gSession);
+	SetStatus(why);
+	ShowConnectLabel();
+}
+
+static Boolean PickPhone(void)
+{
+	Err err = LinkPickPhone(&gConfig.phone);
+
+	if (err)
+		return false;
+	gConfig.hasPhone = 1;
+	SaveConfig();
+	return true;
+}
+
+static void Connect(void)
+{
+	Char msg[48];
+	Err err;
+
+	if (!gConfig.hasPhone && !PickPhone())
+		return;
+	SetStatus("Connexion...");
+	err = LinkOpen(&gConfig.phone);
+	if (err) {
+		StrPrintF(msg, "Pas de liaison (0x%x)", err);
+		SetStatus(msg);
+		return;
+	}
+	pc_lines_init(&gLines);
+	StoreDumpBegin();
+	pc_session_start(&gSession, "Palm");
+	SetStatus("Connect\xe9, synchronisation...");
+	ShowConnectLabel();
+}
+
+/* Feeds what the phone sent to the session. */
+static void PumpLink(void)
+{
+	Int32 n, i;
+
+	while (LinkIsOpen()) {
+		n = LinkRead(gRx, sizeof(gRx));
+		if (n < 0) {
+			LinkDown("Liaison perdue");
+			return;
+		}
+		if (n == 0)
+			return;
+		for (i = 0; i < n; i++)
+			if (pc_lines_push(&gLines, gRx[i]) == PC_LINE_READY)
+				pc_session_line(&gSession, gLines.buf, gLines.len);
+	}
+}
+
+/* ---- session hooks (core/session.h) ---- */
+
+void pc_host_send(const char *line, uint16_t len)
+{
+	if (!LinkSend(line, len))
+		LinkDown("Liaison perdue");
+}
+
+void pc_host_close(const char *reason)
+{
+	LinkDown(reason);
+}
+
+void pc_host_time(uint32_t now, int32_t tz)
+{
+	UInt32 palm = now + unixToPalm + tz * 60, mine = TimGetSeconds();
+
+	gConfig.tzOffsetMin = tz;
+	SaveConfig();
+	/* A SIM-less Treo has no network time: the phone's clock is the best one around. */
+	if (palm > mine + 60 || mine > palm + 60)
+		TimSetSeconds(palm);
+}
+
+void pc_host_notif(uint32_t id, const char *app, const char *conversation, const char *sender, uint32_t posted,
+                   uint8_t canReply, const char *body)
+{
+	StorePut(id, app, conversation, sender, posted, canReply, body);
+	gDirty = true;
+}
+
+void pc_host_notif_del(uint32_t id)
+{
+	StoreSetFlag(id, NF_ACTIVE, false);
+	gDirty = true;
+}
+
+void pc_host_dump_end(void)
+{
+	StoreDumpEnd();
+	gDirty = true;
+	SetStatus("Connect\xe9");
+}
+
+void pc_host_call(const char *state, const char *name, const char *number)
+{
+	(void)state; (void)name; (void)number; /* CBA: calls come in phase 5 */
+}
+
+void pc_host_acked(uint32_t seq)
+{
+	(void)seq;
+}
+
+void pc_host_saved_changed(void)
+{
+	SaveSession();
+}
+
+/* ---- detail form ---- */
+
+static void UpdateBodyScroll(FormType *frm)
+{
+	UInt16 pos, textH, fieldH;
+	Int16 max;
+
+	FldGetScrollValues(GetObject(frm, DetailBody), &pos, &textH, &fieldH);
+	max = textH > fieldH ? (Int16)(textH - fieldH) : 0;
+	SclSetScrollBar(GetObject(frm, DetailScroll), (Int16)pos, 0, max, (Int16)(fieldH > 1 ? fieldH - 1 : 1));
+}
+
+static void ScrollBody(FormType *frm, Int16 lines)
+{
+	FieldType *fld = GetObject(frm, DetailBody);
+
+	if (lines < 0)
+		FldScrollField(fld, (UInt16)-lines, winUp);
+	else if (lines > 0)
+		FldScrollField(fld, (UInt16)lines, winDown);
+	UpdateBodyScroll(frm);
+}
+
+static void DrawDetailHeader(void)
+{
+	NotifView v;
+	Char line[100], when[longDateStrLength + timeStringLength + 2];
+	DateTimeType dt;
+
+	if (!gDetailRec)
+		return;
+	StoreView(MemHandleLock(gDetailRec), &v);
+	TimSecondsToDateTime(v.hdr->posted + unixToPalm + gConfig.tzOffsetMin * 60, &dt);
+	DateToAscii((UInt8)dt.month, (UInt8)dt.day, (UInt16)dt.year, (DateFormatType)PrefGetPreference(prefDateFormat), when);
+	StrCat(when, " ");
+	TimeToAscii((UInt8)dt.hour, (UInt8)dt.minute, (TimeFormatType)PrefGetPreference(prefTimeFormat),
+	            when + StrLen(when));
+	FntSetFont(stdFont);
+	line[0] = 0;
+	Cat(line, v.app, 40);
+	Cat(line, "  ", 2);
+	Cat(line, when, sizeof(when));
+	if (!(v.hdr->flags & NF_ACTIVE))
+		Cat(line, " (trait\xe9)", 10);
+	WinDrawTruncChars(line, StrLen(line), 0, 15, 160);
+	FntSetFont(boldFont);
+	line[0] = 0;
+	if (*v.conversation && StrCompare(v.conversation, v.sender) != 0) {
+		Cat(line, v.conversation, 45);
+		Cat(line, " / ", 3);
+	}
+	Cat(line, v.sender, 45);
+	WinDrawTruncChars(line, StrLen(line), 0, 26, 160);
+	FntSetFont(stdFont);
+	MemHandleUnlock(gDetailRec);
+}
+
+static void OpenDetail(FormType *frm)
+{
+	NotifView v;
+	Char *base;
+	UInt16 index = StoreFind(gDetailId), off, len;
+	Boolean canReply;
+
+	gDetailRec = index == STORE_NONE ? NULL : StoreCopy(index);
+	if (!gDetailRec) {
+		FrmGotoForm(MainForm);
+		return;
+	}
+	base = MemHandleLock(gDetailRec);
+	StoreView(base, &v);
+	off = (UInt16)(v.body - base);
+	len = StrLen(v.body);
+	canReply = (v.hdr->flags & NF_REPLY) != 0;
+	MemHandleUnlock(gDetailRec);
+	FldSetText(GetObject(frm, DetailBody), gDetailRec, off, len + 1);
+	if (!canReply) {
+		FrmHideObject(frm, FrmGetObjectIndex(frm, DetailReply));
+		FrmHideObject(frm, FrmGetObjectIndex(frm, DetailReplyBtn));
+	}
+	FrmDrawForm(frm);
+	DrawDetailHeader();
+	UpdateBodyScroll(frm);
+	if (canReply)
+		FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
+}
+
+static void ActionDone(Boolean queued, const Char *what)
+{
+	Char msg[48];
+
+	if (!queued) {
+		FrmCustomAlert(InfoAlert, "Trop d'actions en attente du t\xe9l\xe9phone. Connectez-vous d'abord.", "", "");
+		return;
+	}
+	if (gSession.state == PC_SESSION_LIVE)
+		StrPrintF(msg, "%s envoy\xe9", what);
+	else
+		StrPrintF(msg, "%s en attente (%u)", what, gSaved.count);
+	StrCopy(gStatus, msg);
+	FrmGotoForm(MainForm);
+}
+
+static Boolean DetailHandleEvent(EventType *e)
+{
+	FormType *frm = FrmGetActiveForm();
+	FieldType *fld;
+	Char *text;
+
+	switch (e->eType) {
 	case frmOpenEvent:
-		FrmDrawForm(FrmGetActiveForm());
+		OpenDetail(frm);
 		return true;
+	case frmUpdateEvent:
+		FrmDrawForm(frm);
+		DrawDetailHeader();
+		return true;
+	case frmCloseEvent:
+		/* the record copy is ours, not the field's */
+		FldSetTextHandle(GetObject(frm, DetailBody), NULL);
+		if (gDetailRec)
+			MemHandleFree(gDetailRec);
+		gDetailRec = NULL;
+		return false;
+	case sclRepeatEvent:
+		ScrollBody(frm, e->data.sclRepeat.newValue - e->data.sclRepeat.value);
+		return false;
+	case keyDownEvent:
+		if (e->data.keyDown.chr == vchrPageUp || e->data.keyDown.chr == vchrPageDown) {
+			ScrollBody(frm, e->data.keyDown.chr == vchrPageUp ? -5 : 5);
+			return true;
+		}
+		break;
 	case ctlSelectEvent:
-		if (eventP->data.ctlSelect.controlID == MainBtCheckBtn) {
-			CheckBluetooth();
+		switch (e->data.ctlSelect.controlID) {
+		case DetailReplyBtn:
+			fld = GetObject(frm, DetailReply);
+			text = FldGetTextPtr(fld);
+			if (!text || !*text)
+				return true;
+			StoreSetFlag(gDetailId, NF_READ, true);
+			ActionDone(pc_session_reply(&gSession, gDetailId, text), "R\xe9ponse");
+			return true;
+		case DetailDismissBtn:
+			StoreSetFlag(gDetailId, NF_ACTIVE, false);
+			ActionDone(pc_session_dismiss(&gSession, gDetailId), "Effacement");
+			return true;
+		case DetailBackBtn:
+			FrmGotoForm(MainForm);
 			return true;
 		}
 		break;
@@ -40,42 +461,111 @@ static Boolean MainFormHandleEvent(EventType *eventP)
 	return false;
 }
 
-static Boolean AppHandleEvent(EventType *eventP)
-{
-	FormType *formP;
+/* ---- main form events ---- */
 
-	if (eventP->eType != frmLoadEvent)
+static Boolean MainHandleEvent(EventType *e)
+{
+	FormType *frm = FrmGetActiveForm();
+	MemHandle h;
+	NotifView v;
+
+	switch (e->eType) {
+	case frmOpenEvent:
+		LstSetDrawFunction(GetObject(frm, MainList), DrawRow);
+		RefreshList(false);
+		ShowConnectLabel();
+		FrmDrawForm(frm);
+		DrawStatus();
+		return true;
+	case frmUpdateEvent:
+		FrmDrawForm(frm);
+		DrawStatus();
+		return true;
+	case lstSelectEvent:
+		h = StoreLock((UInt16)e->data.lstSelect.selection, &v);
+		if (!h)
+			return true;
+		gDetailId = v.hdr->id;
+		MemHandleUnlock(h);
+		StoreSetFlag(gDetailId, NF_READ, true);
+		FrmGotoForm(DetailForm);
+		return true;
+	case ctlSelectEvent:
+		switch (e->data.ctlSelect.controlID) {
+		case MainConnectBtn:
+			if (LinkIsOpen())
+				LinkDown("D\xe9\x63onnect\xe9");
+			else
+				Connect();
+			return true;
+		case MainPhoneBtn:
+			if (LinkIsOpen())
+				LinkDown("D\xe9\x63onnect\xe9");
+			if (PickPhone())
+				Connect();
+			FrmUpdateForm(MainForm, frmRedrawUpdateCode);
+			return true;
+		}
+		break;
+	default:
+		break;
+	}
+	return false;
+}
+
+static Boolean AppHandleEvent(EventType *e)
+{
+	FormType *frm;
+
+	if (e->eType != frmLoadEvent)
 		return false;
-	formP = FrmInitForm(eventP->data.frmLoad.formID);
-	FrmSetActiveForm(formP);
-	if (eventP->data.frmLoad.formID == MainForm)
-		FrmSetEventHandler(formP, MainFormHandleEvent);
+	frm = FrmInitForm(e->data.frmLoad.formID);
+	FrmSetActiveForm(frm);
+	if (e->data.frmLoad.formID == MainForm)
+		FrmSetEventHandler(frm, MainHandleEvent);
+	else if (e->data.frmLoad.formID == DetailForm)
+		FrmSetEventHandler(frm, DetailHandleEvent);
 	return true;
 }
 
 static void AppEventLoop(void)
 {
-	EventType event;
-	UInt16 error;
+	EventType e;
+	UInt16 err;
 
 	do {
-		EvtGetEvent(&event, evtWaitForever);
-		if (SysHandleEvent(&event))
-			continue;
-		if (MenuHandleEvent(NULL, &event, &error))
-			continue;
-		if (AppHandleEvent(&event))
-			continue;
-		FrmDispatchEvent(&event);
-	} while (event.eType != appStopEvent);
+		/* CBA: polls the port every 50 ms while connected; a Serial Manager wakeup handler would let it sleep */
+		EvtGetEvent(&e, LinkIsOpen() || gAutoConnect ? SysTicksPerSecond() / 20 : evtWaitForever);
+		if (!SysHandleEvent(&e) && !MenuHandleEvent(NULL, &e, &err) && !AppHandleEvent(&e))
+			FrmDispatchEvent(&e);
+		if (gAutoConnect && FrmGetActiveFormID() == MainForm && e.eType == nilEvent) {
+			gAutoConnect = false;
+			Connect();
+		}
+		PumpLink();
+		if (gDirty)
+			RefreshList(true);
+	} while (e.eType != appStopEvent);
 }
 
 UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 {
+	(void)cmdPBP;
+	(void)launchFlags;
 	if (cmd != sysAppLaunchCmdNormalLaunch)
 		return 0;
+	LoadPrefs();
+	pc_session_init(&gSession, &gSaved);
+	if (StoreOpen() != errNone) {
+		FrmCustomAlert(InfoAlert, "Impossible d'ouvrir l'historique.", "", "");
+		return 0;
+	}
+	StrCopy(gStatus, gConfig.hasPhone ? "Hors ligne" : "Aucun t\xe9l\xe9phone choisi");
+	gAutoConnect = gConfig.hasPhone;
 	FrmGotoForm(MainForm);
 	AppEventLoop();
+	LinkClose();
 	FrmCloseAllForms();
+	StoreClose();
 	return 0;
 }

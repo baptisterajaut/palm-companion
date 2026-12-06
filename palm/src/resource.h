@@ -1,10 +1,20 @@
-/* Resource IDs shared by parasite.rcp (PilRC) and the C sources. */
+/* Resource IDs shared by companion.rcp (PilRC) and the C sources. */
 #ifndef RESOURCE_H
 #define RESOURCE_H
 
-#define MainForm        1000
-#define MainBtCheckBtn  1001
+#define MainForm         1000
+#define MainList         1001
+#define MainConnectBtn   1002
+#define MainPhoneBtn     1003
 
-#define InfoAlert       2000
+#define DetailForm       1100
+#define DetailBody       1101
+#define DetailScroll     1102
+#define DetailReply      1103
+#define DetailReplyBtn   1104
+#define DetailDismissBtn 1105
+#define DetailBackBtn    1106
+
+#define InfoAlert        2000
 
 #endif
