@@ -20,6 +20,7 @@ Build and test:
 cd palm
 make          # build/companion.prc
 make test     # host unit tests, incl. protocol/vectors.txt
+make selftest # build/selftest.prc: the same vectors on the real 68k runtime (shows PASS/FAIL)
 ```
 
 ## Android side

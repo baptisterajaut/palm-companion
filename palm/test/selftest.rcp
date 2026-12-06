@@ -1,0 +1,12 @@
+APPLICATIONICONNAME ID 1000 "PC Selftest"
+VERSION ID 1 "0.1"
+
+DATA "vect" ID 1 "../protocol/vectors.txt"
+
+ALERT ID 3000
+INFORMATION
+BEGIN
+  TITLE "Protocol selftest"
+  MESSAGE "^1"
+  BUTTONS "OK"
+END

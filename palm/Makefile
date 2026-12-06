@@ -2,6 +2,7 @@
 #   make        -> build/companion.prc (prc-tools-remix + PilRC, SDK picked by palmdev-prep)
 #   make test   -> host unit tests on core/, plus a 68k compile check of core/
 #   make push TREO=<bdaddr>  -> install over Bluetooth OBEX push
+#   make selftest -> build/selftest.prc: the protocol vectors run on the Palm itself
 #   make clean
 
 APP      = companion
@@ -17,7 +18,7 @@ BUILD    = build
 SRCS     = $(wildcard src/*.c) $(wildcard core/*.c)
 OBJS     = $(patsubst %.c,$(BUILD)/%.o,$(SRCS))
 CORE     = $(wildcard core/*.c)
-TESTS    = $(wildcard test/*.c)
+TESTS    = $(filter-out test/palm_selftest.c,$(wildcard test/*.c))
 
 all: $(BUILD)/$(APP).prc
 
@@ -53,7 +54,22 @@ push: $(BUILD)/$(APP).prc
 	@test -n "$(TREO)" || { echo "usage: make push TREO=<bdaddr>"; exit 1; }
 	python3 -I tools/obex_push.py $(TREO) $<
 
+# On-device self-test: same vectors, real 68k runtime.
+$(BUILD)/selftest: $(BUILD)/test/palm_selftest.o $(BUILD)/core/proto.o
+	$(CC) $(CFLAGS) $^ -o $@
+
+$(BUILD)/selftest-res.stamp: test/selftest.rcp ../protocol/vectors.txt
+	@mkdir -p $(BUILD)/selftest-res
+	rm -f $(BUILD)/selftest-res/*.bin
+	pilrc -q test/selftest.rcp $(BUILD)/selftest-res
+	touch $@
+
+$(BUILD)/selftest.prc: $(BUILD)/selftest $(BUILD)/selftest-res.stamp
+	build-prc $@ "PC Selftest" PaPt $(BUILD)/selftest $(BUILD)/selftest-res/*.bin
+
+selftest: $(BUILD)/selftest.prc
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test push clean
+.PHONY: all test push selftest clean
