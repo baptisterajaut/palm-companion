@@ -1,0 +1,43 @@
+name: Deps
+
+# Builds the Palm toolchain pieces upstream ships no usable binary of (ci/build-deps.sh). A push only
+# builds and keeps the artifacts; a manual run also attaches them to the "deps" pre-release, never
+# replacing an existing asset, so the SHA-256 pinned in ci/palm-toolchain.sh stays valid.
+on:
+  push:
+    branches: [master]
+    paths: [ci/build-deps.sh, .github/workflows/deps.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash ci/build-deps.sh deps-out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deps
+          path: deps-out/*
+      - name: Publish
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: |
+            Build tools for the CI (ci/palm-toolchain.sh pins each file by SHA-256). Not an app release.
+
+            - pilrc-3.2-linux-x64.tar.xz: PilRC 3.2, the Palm OS resource compiler, built by ci/build-deps.sh on Ubuntu 24.04. GPL-2.0-or-later (LICENSE.txt inside).
+            - pilrc-3.2.tar.gz: its unmodified source, from https://sourceforge.net/projects/pilrc/files/pilrc/3.2/
+
+            Not hosted here, fetched by the CI from upstream at a pinned version:
+            - prc-tools-remix 2.3.6 (GCC 2.95 / binutils for m68k Palm OS, GPL): https://github.com/jichu4n/prc-tools-remix/releases/tag/v2.3.6
+            - Palm OS SDK 5r3 and PalmOne SDK headers (proprietary, PalmSource / Palm licence, not redistributed): https://github.com/jichu4n/palm-os-sdk
+        run: |
+          gh release view deps --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create deps --repo "$GITHUB_REPOSITORY" --prerelease --title "Build dependencies" --notes "$NOTES"
+          gh release upload deps deps-out/* --repo "$GITHUB_REPOSITORY"
