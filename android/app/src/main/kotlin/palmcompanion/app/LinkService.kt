@@ -17,6 +17,7 @@ import palmcompanion.protocol.PhoneSession
 import java.io.IOException
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
 
 /**
  * Foreground service holding the Bluetooth serial (SPP) server the Palm connects to.
@@ -102,9 +103,17 @@ class LinkService : Service() {
     private fun serve(sock: BluetoothSocket) {
         val address = sock.remoteDevice.address
         val name = try { sock.remoteDevice.name } catch (e: SecurityException) { null } ?: address
-        val out = sock.outputStream
+        val outbox = LinkedBlockingQueue<ByteArray>()
         val session = PhoneSession(object : PhoneSession.Host {
-            override fun send(line: ByteArray) = out.write(line) // CBA: blocking write under Hub.lock; a stalled link stalls the listener too
+            override fun send(line: ByteArray) {
+                // Never blocks: a sleeping Palm stops reading and RFCOMM writes then block for as long as it sleeps.
+                if (outbox.size >= OUTBOX_MAX) {
+                    Hub.log("Palm not reading, dropping the link (it resyncs on reconnect)")
+                    closeQuietly(sock)
+                    return
+                }
+                outbox.put(line)
+            }
             override fun close(reason: String) { setStatus(reason); closeQuietly(sock) }
             override fun log(msg: String) = Hub.log(msg)
             override fun nowSeconds() = System.currentTimeMillis() / 1000
@@ -117,6 +126,7 @@ class LinkService : Service() {
                 get() = Hub.lastSeq(address)
                 set(v) { Hub.setLastSeq(address, v) }
         })
+        val writer = Thread({ write(sock, outbox) }, "spp-writer").apply { start() }
         synchronized(Hub.lock) { Hub.session = session }
         setStatus("Palm connecté: $name")
         val lines = LineSplitter()
@@ -139,7 +149,20 @@ class LinkService : Service() {
         } finally {
             synchronized(Hub.lock) { if (Hub.session === session) Hub.session = null }
             closeQuietly(sock)
+            writer.interrupt()
             if (client === sock) setStatus("Palm déconnecté")
+        }
+    }
+
+    /** Drains [outbox] to the Palm until the link drops; may block as long as the Palm sleeps. */
+    private fun write(sock: BluetoothSocket, outbox: LinkedBlockingQueue<ByteArray>) {
+        try {
+            val out = sock.outputStream
+            while (true) out.write(outbox.take())
+        } catch (e: IOException) {
+            closeQuietly(sock) // the reader then ends the session
+        } catch (e: InterruptedException) {
+            // session over
         }
     }
 
@@ -161,6 +184,8 @@ class LinkService : Service() {
 
     companion object {
         const val CHANNEL = "link"
+        /** CBA: lines waiting for a Palm that stopped reading; past this, drop the link and let the next state dump resync. */
+        const val OUTBOX_MAX = 2000
         val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805f9b34fb")
     }
 }
