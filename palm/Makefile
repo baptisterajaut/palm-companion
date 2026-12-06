@@ -45,7 +45,7 @@ $(BUILD)/$(APP): $(OBJS)
 	$(CC) $(CFLAGS) $^ -o $@
 
 # PilRC writes one .bin per resource; a stamp file tracks them as a group.
-$(BUILD)/res.stamp: src/$(APP).rcp src/resource.h
+$(BUILD)/res.stamp: src/$(APP).rcp src/resource.h $(wildcard res/*.ppm)
 	@mkdir -p $(BUILD)/res
 	rm -f $(BUILD)/res/*.bin
 	pilrc -q -I src src/$(APP).rcp $(BUILD)/res
@@ -99,3 +99,4 @@ clean:
 	rm -rf $(BUILD)
 
 .PHONY: all test push selftest fake clean
+
