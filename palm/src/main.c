@@ -375,18 +375,131 @@ void pc_host_time(uint32_t now, int32_t tz)
 		TimSetSeconds(palm);
 }
 
-/* Treo vibrator and LED (HsExt.h:572); AttnDoSpecialEffects does nothing on the Treo 650 (tried 2026-12-06). */
-static void Buzz(void)
+/* ---- alerts (Attention Manager, AttentionMgr.h:163) ---- */
+
+/* CBA: test mode, every live notification raises an insistent alert (dialog + sound), even with Palm Companion
+ * on screen. Target: nothing when Palm Companion is on screen, subtle (no screen) when the Treo screen is off,
+ * a dialog when another app is in use (needs the link to outlive the app: launcher or background work). */
+#define alertAlwaysInsistent 1
+#define maxAlerts 16
+
+static Boolean gTreo;              /* HsExt present (HsExtCommon.h:189) */
+static UInt32 gAlerts[maxAlerts];  /* notification ids with a pending attention item */
+static UInt16 gAsleepCount, gAsleepShown; /* live notifications handled while the screen was off */
+
+static Boolean DisplayOn(void)
 {
-	UInt16 state = kIndicatorAlertSMS;
-	UInt32 version;
+	UInt32 on = 1;
 
-	if (FtrGet(hsFtrCreator, hsFtrIDVersion, &version) != errNone)
-		return; /* not a Treo (the emulator's Tungsten E2): no HsExt traps (HsExtCommon.h:189) */
+	if (gTreo)
+		HsAttrGet(hsAttrDisplayOn, 0, &on); /* HsExtCommon.h:502 */
+	return on != 0;
+}
 
-	HsIndicatorState(2, kIndicatorTypeVibrator, &state);
-	state = kIndicatorAlertSMS;
-	HsIndicatorState(3, kIndicatorTypeLed, &state);
+static void ForgetAlert(UInt32 id)
+{
+	UInt16 card, i;
+	LocalID db;
+
+	SysCurAppDatabase(&card, &db);
+	for (i = 0; i < maxAlerts; i++)
+		if (gAlerts[i] == id) {
+			AttnForgetIt(card, db, id);
+			gAlerts[i] = 0;
+		}
+}
+
+static void Alert(UInt32 id)
+{
+	UInt16 card, i;
+	LocalID db;
+	Boolean on = DisplayOn();
+	AttnLevelType level = on ? kAttnLevelInsistent : kAttnLevelSubtle;
+
+	if (!on)
+		gAsleepCount++;
+	if (!alertAlwaysInsistent && on)
+		return;
+	if (alertAlwaysInsistent)
+		level = kAttnLevelInsistent;
+	for (i = 0; i < maxAlerts && gAlerts[i]; i++)
+		;
+	if (i == maxAlerts) {
+		ForgetAlert(gAlerts[0]); /* CBA: past 16 pending alerts the oldest goes */
+		i = 0;
+	}
+	gAlerts[i] = id;
+	SysCurAppDatabase(&card, &db);
+	AttnGetAttention(card, db, id, NULL, level, kAttnFlagsUseUserSettings, 0, 0);
+}
+
+static void ForgetAllAlerts(void)
+{
+	UInt16 i;
+
+	for (i = 0; i < maxAlerts; i++)
+		if (gAlerts[i])
+			ForgetAlert(gAlerts[i]);
+}
+
+/* One attention item: who on the first line, what on the next ones (list rows get just the first). */
+static void DrawAlert(UInt32 id, RectangleType *b, Boolean detail)
+{
+	NotifView v;
+	UInt16 index = StoreFind(id);
+	MemHandle h = index == STORE_NONE ? NULL : StoreLock(index, &v);
+	Coord x = b->topLeft.x + (detail ? 0 : kAttnListTextOffset), w = b->extent.x - (x - b->topLeft.x), y;
+	const Char *s, *who;
+	UInt16 n;
+
+	if (!h)
+		return;
+	who = *v.sender ? v.sender : v.app;
+	FntSetFont(boldFont);
+	WinDrawTruncChars(who, StrLen(who), x, b->topLeft.y, w);
+	FntSetFont(stdFont);
+	if (!detail) {
+		x += FntCharsWidth(who, StrLen(who)) + 4;
+		if (x < b->topLeft.x + b->extent.x)
+			WinDrawTruncChars(v.body, LineLen(v.body), x, b->topLeft.y, b->topLeft.x + b->extent.x - x);
+	} else {
+		s = v.body;
+		for (y = b->topLeft.y + 12; *s && y + 11 <= b->topLeft.y + b->extent.y; y += 11) {
+			n = FntWordWrap(s, w);
+			WinDrawChars(s, n && (s[n - 1] == '\n') ? n - 1 : n, x, y);
+			if (!n)
+				break;
+			s += n;
+		}
+	}
+	MemHandleUnlock(h);
+}
+
+/* sysAppLaunchCmdAttention, with globals (the app is running: alerts are forgotten when it quits). */
+static void AttentionCommand(AttnLaunchCodeArgsType *a)
+{
+	switch (a->command) {
+	case kAttnCommandDrawDetail:
+		DrawAlert(a->userData, &a->commandArgsP->drawDetail.bounds, true);
+		break;
+	case kAttnCommandDrawList:
+		DrawAlert(a->userData, &a->commandArgsP->drawList.bounds, false);
+		break;
+	case kAttnCommandPlaySound:
+		SndPlaySystemSound(sndAlarm); /* CBA: system alarm sound; a chosen tone later */
+		break;
+	case kAttnCommandGoThere:
+		ForgetAlert(a->userData);
+		gDetailId = a->userData;
+		StoreSetFlag(gDetailId, NF_READ, true);
+		FrmGotoForm(DetailForm);
+		break;
+	case kAttnCommandGotIt:
+		ForgetAlert(a->userData);
+		break;
+	default:
+		break;
+	}
 }
 
 void pc_host_notif(uint32_t id, const char *app, const char *conversation, const char *sender, uint32_t posted,
@@ -399,7 +512,7 @@ void pc_host_notif(uint32_t id, const char *app, const char *conversation, const
 	/* A notification arriving live (not the state dump) buzzes the Palm. Also tells whether this code runs
 	 * while the Treo sleeps with the link up. CBA: always on; a per-app or quiet-hours setting later. */
 	if (fresh)
-		Buzz();
+		Alert(id);
 }
 
 void pc_host_notif_del(uint32_t id)
@@ -494,6 +607,7 @@ static void OpenDetail(FormType *frm)
 	UInt16 index = StoreFind(gDetailId), off, len;
 	Boolean canReply;
 
+	ForgetAlert(gDetailId);
 	gDetailRec = index == STORE_NONE ? NULL : StoreCopy(index);
 	if (!gDetailRec) {
 		FrmGotoForm(MainForm);
@@ -670,6 +784,12 @@ static void AppEventLoop(void)
 		}
 		WatchLink();
 		PumpLink();
+		if (gAsleepShown != gAsleepCount && DisplayOn()) {
+			Char msg[48];
+			gAsleepShown = gAsleepCount;
+			StrPrintF(msg, "Connect\xe9, %u re\xe7ue(s) \xe9\x63ran \xe9teint", gAsleepCount);
+			SetStatus(msg);
+		}
 		if (gDirty)
 			RefreshList(true);
 	} while (e.eType != appStopEvent);
@@ -690,6 +810,7 @@ static void RemSleepNotify(Boolean on)
 UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 {
 	SysNotifyParamType *n;
+	UInt32 version;
 
 	if (cmd == sysAppLaunchCmdNotify && (launchFlags & sysAppLaunchFlagSubCall)) {
 		/* Screen off with the link wanted: keep running (REM sleep) so a notification can buzz the Palm.
@@ -697,6 +818,12 @@ UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 		n = (SysNotifyParamType *)cmdPBP;
 		if (n->notifyType == hsNotifyRemSleepRequestEvent && gWantLink)
 			((SleepEventParamType *)n->notifyDetailsP)->deferSleep++;
+		return 0;
+	}
+	if (cmd == sysAppLaunchCmdAttention) {
+		/* without globals (app not running) there is nothing to draw: its alerts were forgotten on exit */
+		if (launchFlags & sysAppLaunchFlagSubCall)
+			AttentionCommand((AttnLaunchCodeArgsType *)cmdPBP);
 		return 0;
 	}
 	if (cmd != sysAppLaunchCmdNormalLaunch)
@@ -713,9 +840,11 @@ UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 	gAutoConnect = gConfig.hasPhone;
 	gRetryDelay = retryMin;
 	FrmGotoForm(MainForm);
+	gTreo = FtrGet(hsFtrCreator, hsFtrIDVersion, &version) == errNone;
 	RemSleepNotify(true);
 	AppEventLoop();
 	RemSleepNotify(false);
+	ForgetAllAlerts();
 	LinkClose();
 	FrmCloseAllForms();
 	StoreClose();
