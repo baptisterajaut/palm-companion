@@ -87,7 +87,13 @@ class MainActivity : Activity() {
         if (Hub.listener == null && getSystemService(android.app.NotificationManager::class.java).isNotificationListenerAccessGranted(me)) {
             NotificationListenerService.requestRebind(me)
         }
+        Hub.onStatus = { runOnUiThread { refresh() } }
         refresh()
+    }
+
+    override fun onPause() {
+        Hub.onStatus = null
+        super.onPause()
     }
 
     private val cdm get() = getSystemService(CompanionDeviceManager::class.java)

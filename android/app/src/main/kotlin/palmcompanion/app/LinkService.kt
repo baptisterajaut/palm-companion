@@ -62,6 +62,7 @@ class LinkService : Service() {
     private fun setStatus(s: String) {
         Hub.status = s
         Hub.log(s)
+        Hub.onStatus?.invoke()
         getSystemService(NotificationManager::class.java).notify(1, statusNotification())
     }
 

@@ -209,7 +209,8 @@ static void ManagementEvent(BtLibManagementEventType *e, UInt32 refCon)
 	case btLibManagementEventACLConnectOutbound:
 		if (state != LINK_CONNECTING || sdpSock != -1 || rfSock != -1)
 			break;
-		if (e->status)
+		/* the previous ACL link to the phone is still up (LinkClose leaves it): use it */
+		if (e->status && e->status != btLibMeStatusMaxAclConnections)
 			Fail(e->status);
 		else
 			StartSdp();
@@ -240,7 +241,7 @@ Err LinkStart(const BtLibDeviceAddressType *addr)
 	sendBusy = false;
 	state = LINK_CONNECTING;
 	err = BtLibLinkConnect(ref, &peer);
-	if (err == btLibErrAlreadyConnected)
+	if (err == btLibErrAlreadyConnected || err == btLibMeStatusMaxAclConnections)
 		StartSdp();
 	else if (err != btLibErrPending && err != errNone)
 		Fail(err);

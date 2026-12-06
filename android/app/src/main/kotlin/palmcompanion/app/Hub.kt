@@ -43,6 +43,10 @@ object Hub {
     @Volatile
     var status: String = "Palm non connecté"
 
+    /** Called on a status change, from any thread; set by the visible settings screen. */
+    @Volatile
+    var onStatus: (() -> Unit)? = null
+
     fun init(ctx: Context) {
         synchronized(lock) {
             if (::prefs.isInitialized) return
