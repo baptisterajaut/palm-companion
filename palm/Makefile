@@ -39,7 +39,7 @@ $(BUILD)/$(APP).prc: $(BUILD)/$(APP) $(BUILD)/res.stamp
 	build-prc $@ "$(NAME)" $(CREATOR) $(BUILD)/$(APP) $(BUILD)/res/*.bin
 
 test: $(BUILD)/host-tests
-	./$(BUILD)/host-tests
+	./$(BUILD)/host-tests ../protocol/vectors.txt
 ifneq ($(CORE),)
 	$(CC) $(CFLAGS) -Icore -fsyntax-only $(CORE)
 endif
