@@ -409,7 +409,8 @@ static void PlayMessageTone(void)
 {
 	SoundPreference p;
 	UInt32 ring = hsAttrRingSwitchLoud;
-	Boolean loud;
+	Boolean loud, vibrate;
+	UInt16 state;
 	Err err;
 
 	if (!gTones) {
@@ -426,13 +427,20 @@ static void PlayMessageTone(void)
 	err = TonesLibGetSoundPrefs(gTones, soundPrefTypeSMS, &p);
 	HsAttrGet(hsAttrRingSwitch, 0, &ring);
 	loud = ring == hsAttrRingSwitchLoud;
-	StrPrintF(gToneDiag, "p%x a%u r%lx v%u %u%u", err, p.tonePrefs.smsSoundPrefs.msgAlert, ring, p.soundOnVolume,
-	          p.soundOnVibrate, p.soundOffVibrate);
+	StrPrintF(gToneDiag, "p%x a%u L%u v%u %u%u", err, (UInt16)p.tonePrefs.smsSoundPrefs.msgAlert, (UInt16)loud,
+	          (UInt16)p.soundOnVolume, (UInt16)p.soundOnVibrate, (UInt16)p.soundOffVibrate);
 	if (err || !p.tonePrefs.smsSoundPrefs.msgAlert)
 		return;
+	vibrate = loud ? p.soundOnVibrate : p.soundOffVibrate;
 	err = TonesLibPlayTone(gTones, p.tonePrefs.smsSoundPrefs.messageTone, 1, loud ? p.soundOnVolume : toneVolumeOff,
-	                       (loud ? p.soundOnVibrate : p.soundOffVibrate) ? toneVibrateSMS : toneVibrateNone, false);
+	                       vibrate ? toneVibrateSMS : toneVibrateNone, false);
 	StrPrintF(gToneDiag + StrLen(gToneDiag), " t%x", err);
+	if (vibrate) {
+		/* CBA: also the vibrator directly, until we know whether a muted tone vibrates by itself */
+		state = kIndicatorAlertSMS;
+		err = HsIndicatorState(2, kIndicatorTypeVibrator, &state);
+		StrPrintF(gToneDiag + StrLen(gToneDiag), " b%x", err);
+	}
 }
 
 /* LED on as for a new SMS until the screen comes back (HsExt.h:572). */
