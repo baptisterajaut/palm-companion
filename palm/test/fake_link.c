@@ -17,7 +17,7 @@ static const Char script[] =
 	"NOTIF\t201\tWhatsApp\tFoot du jeudi\tKarim\t1796559995\tr\tQui ram\xe8ne le ballon ?\n"
 	"NOTIF_DEL\t103\n";
 
-static Boolean open_;
+static UInt8 state;
 static UInt16 pos;
 static Char acks[256];
 static UInt16 ackLen, ackPos;
@@ -37,38 +37,46 @@ Err LinkDiscover(BtLibDeviceAddressType *addr)
 	return errNone;
 }
 
-Err LinkOpen(const BtLibDeviceAddressType *addr)
+Err LinkStart(const BtLibDeviceAddressType *addr)
 {
 	(void)addr;
-	open_ = true;
+	state = LINK_CONNECTING; /* opens on the next LinkState(), like a real connect a few events later */
 	pos = 0;
 	ackLen = ackPos = 0;
 	return errNone;
 }
 
-void LinkClose(void)
+UInt8 LinkState(void)
 {
-	open_ = false;
+	UInt8 st = state;
+
+	if (state == LINK_CONNECTING)
+		state = LINK_OPEN;
+	return st;
 }
 
-void LinkLastError(Err *err, UInt16 *lineErrs)
+Err LinkLastError(void)
 {
-	*err = 0;
-	*lineErrs = 0;
+	return 0;
+}
+
+void LinkClose(void)
+{
+	state = LINK_IDLE;
 }
 
 Boolean LinkIsOpen(void)
 {
-	return open_;
+	return state == LINK_OPEN;
 }
 
-Int32 LinkRead(void *buf, UInt32 cap)
+UInt16 LinkRead(void *buf, UInt16 cap)
 {
-	UInt32 n = 0;
+	UInt16 n = 0;
 	UInt8 *b = buf;
 
-	if (!open_)
-		return -1;
+	if (state != LINK_OPEN)
+		return 0;
 	if (pos == 0 || script[pos - 1] == '\n') /* acks only between script lines */
 		while (n < cap && ackPos < ackLen)
 			b[n++] = (UInt8)acks[ackPos++];
@@ -77,15 +85,15 @@ Int32 LinkRead(void *buf, UInt32 cap)
 		if (b[n - 1] == '\n')
 			break;
 	}
-	return (Int32)n;
+	return n;
 }
 
 /* Acks "REPLY\t<seq>\t..." and "DISMISS\t<seq>\t...". */
-Boolean LinkSend(const void *buf, UInt32 len)
+Boolean LinkSend(const void *buf, UInt16 len)
 {
 	const Char *s = buf, *p;
 
-	if (!open_)
+	if (state != LINK_OPEN)
 		return false;
 	if (StrNCompare(s, "REPLY\t", 6) && StrNCompare(s, "DISMISS\t", 8))
 		return true;
@@ -94,7 +102,7 @@ Boolean LinkSend(const void *buf, UInt32 len)
 		return true;
 	StrCopy(acks + ackLen, "ACK\t");
 	ackLen += 4;
-	while (*p != '\t' && *p != '\n' && (UInt32)(p - s) < len)
+	while (*p != '\t' && *p != '\n' && (UInt16)(p - s) < len)
 		acks[ackLen++] = *p++;
 	acks[ackLen++] = '\n';
 	return true;

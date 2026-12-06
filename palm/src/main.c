@@ -28,6 +28,13 @@ static UInt32 gDetailId;        /* notification shown by DetailForm */
 static MemHandle gDetailRec;    /* its record, copied */
 static UInt8 gRx[256];
 static Boolean gAutoConnect;    /* connect once the main form is on screen */
+static Boolean gWantLink;       /* the user wants the link up: reconnect when it drops */
+static UInt8 gLinkState;        /* last LinkState() seen by WatchLink */
+static UInt32 gRetryAt;         /* tick count of the next reconnect attempt, 0 if none */
+static UInt16 gRetryDelay;      /* seconds, doubled after each failure */
+
+#define retryMin 15
+#define retryMax 300 /* CBA: fixed backoff ceiling; tune once real battery numbers exist */
 
 static void *GetObject(FormType *frm, UInt16 id)
 {
@@ -180,7 +187,7 @@ static void ShowConnectLabel(void)
 	FormType *frm = FrmGetActiveForm();
 
 	if (FrmGetActiveFormID() == MainForm)
-		CtlSetLabel(GetObject(frm, MainConnectBtn), LinkIsOpen() ? "D\xe9\x63onnecter" : "Connecter");
+		CtlSetLabel(GetObject(frm, MainConnectBtn), gWantLink ? "D\xe9\x63onnecter" : "Connecter");
 }
 
 /* ---- link ---- */
@@ -237,6 +244,15 @@ static Boolean PickPhone(void)
 	return true;
 }
 
+static void ScheduleRetry(void)
+{
+	gRetryAt = TimGetTicks() + (UInt32)gRetryDelay * SysTicksPerSecond();
+	if (!gRetryAt)
+		gRetryAt = 1;
+	gRetryDelay = gRetryDelay * 2 > retryMax ? retryMax : gRetryDelay * 2;
+}
+
+/* Starts connecting in the background: no dialog, WatchLink follows it. */
 static void Connect(void)
 {
 	Char msg[48];
@@ -244,44 +260,84 @@ static void Connect(void)
 
 	if (!gConfig.hasPhone && !PickPhone())
 		return;
-	SetStatus("Connexion...");
-	err = LinkOpen(&gConfig.phone);
+	gWantLink = true;
+	gRetryAt = 0;
+	err = LinkStart(&gConfig.phone);
 	if (err) {
-		StrPrintF(msg, "Pas de liaison (0x%x)", err);
+		StrPrintF(msg, "Bluetooth indisponible (%x)", err);
 		SetStatus(msg);
-		return;
+		ScheduleRetry();
+	} else {
+		SetStatus("Connexion...");
 	}
-	pc_lines_init(&gLines);
-	StoreDumpBegin();
-	pc_session_start(&gSession, "Palm");
-	if (!LinkIsOpen())
-		return; /* HELLO could not be sent: LinkDown set the status */
-	SetStatus("Connect\xe9, synchronisation...");
+	gLinkState = LinkState();
 	ShowConnectLabel();
+}
+
+static void UserDisconnect(void)
+{
+	gWantLink = false;
+	gRetryAt = 0;
+	LinkDown("D\xe9\x63onnect\xe9");
+	gLinkState = LinkState();
 }
 
 static void LinkLost(void)
 {
 	Char msg[40];
-	Err err;
-	UInt16 lineErrs;
 
-	LinkLastError(&err, &lineErrs);
-	StrPrintF(msg, "Liaison perdue (%x/%x)", err, lineErrs);
+	StrPrintF(msg, gLinkState == LINK_OPEN ? "Liaison perdue (%x)" : "Pas de liaison (%x)", LinkLastError());
 	LinkDown(msg);
+	gLinkState = LinkState();
+	if (gWantLink)
+		ScheduleRetry();
+}
+
+/* Follows the link: session start when it opens, retry when it fails. */
+static void WatchLink(void)
+{
+	UInt8 st = LinkState();
+
+	if (st == LINK_FAILED) {
+		LinkLost();
+		return;
+	}
+	if (st == LINK_OPEN && gLinkState != LINK_OPEN) {
+		gLinkState = st;
+		gRetryDelay = retryMin;
+		pc_lines_init(&gLines);
+		StoreDumpBegin();
+		SetStatus("Connect\xe9, synchronisation...");
+		pc_session_start(&gSession, "Palm");
+		return;
+	}
+	gLinkState = st;
+	if (gWantLink && st == LINK_IDLE && gRetryAt && TimGetTicks() >= gRetryAt)
+		Connect();
+}
+
+/* EvtGetEvent timeout: BtLib callbacks only run while the loop turns. */
+static Int32 LoopTimeout(void)
+{
+	UInt8 st = LinkState();
+	UInt32 now;
+
+	if (st == LINK_CONNECTING || st == LINK_OPEN || gAutoConnect)
+		return SysTicksPerSecond() / 20; /* CBA: 50 ms polling while linked; costs battery only while awake */
+	if (gRetryAt) {
+		now = TimGetTicks();
+		return gRetryAt > now ? (Int32)(gRetryAt - now) : 1;
+	}
+	return evtWaitForever;
 }
 
 /* Feeds what the phone sent to the session. */
 static void PumpLink(void)
 {
-	Int32 n, i;
+	UInt16 n, i;
 
 	while (LinkIsOpen()) {
 		n = LinkRead(gRx, sizeof(gRx));
-		if (n < 0) {
-			LinkLost();
-			return;
-		}
 		if (n == 0)
 			return;
 		for (i = 0; i < n; i++)
@@ -539,14 +595,14 @@ static Boolean MainHandleEvent(EventType *e)
 	case ctlSelectEvent:
 		switch (e->data.ctlSelect.controlID) {
 		case MainConnectBtn:
-			if (LinkIsOpen())
-				LinkDown("D\xe9\x63onnect\xe9");
+			if (gWantLink)
+				UserDisconnect();
 			else
 				Connect();
 			return true;
 		case MainPhoneBtn:
-			if (LinkIsOpen())
-				LinkDown("D\xe9\x63onnect\xe9");
+			if (gWantLink)
+				UserDisconnect();
 			if (PickPhone())
 				Connect();
 			FrmUpdateForm(MainForm, frmRedrawUpdateCode);
@@ -580,14 +636,14 @@ static void AppEventLoop(void)
 	UInt16 err;
 
 	do {
-		/* CBA: polls the port every 50 ms while connected; a Serial Manager wakeup handler would let it sleep */
-		EvtGetEvent(&e, LinkIsOpen() || gAutoConnect ? SysTicksPerSecond() / 20 : evtWaitForever);
+		EvtGetEvent(&e, LoopTimeout());
 		if (!SysHandleEvent(&e) && !MenuHandleEvent(NULL, &e, &err) && !AppHandleEvent(&e))
 			FrmDispatchEvent(&e);
 		if (gAutoConnect && FrmGetActiveFormID() == MainForm && e.eType == nilEvent) {
 			gAutoConnect = false;
 			Connect();
 		}
+		WatchLink();
 		PumpLink();
 		if (gDirty)
 			RefreshList(true);
@@ -610,6 +666,7 @@ UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 	if (gSaved.count)
 		StrPrintF(gStatus + StrLen(gStatus), ", %u en attente", gSaved.count);
 	gAutoConnect = gConfig.hasPhone;
+	gRetryDelay = retryMin;
 	FrmGotoForm(MainForm);
 	AppEventLoop();
 	LinkClose();
