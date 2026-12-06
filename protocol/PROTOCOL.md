@@ -71,7 +71,7 @@ Field counts include the type.
 | --- | --- | --- | --- |
 | `HELLO` | `version:uint` `device:text` `last_event:uint` | both | opens a session. `version` = 2 (2 added `NOTIF`'s `thread`). `last_event` is reserved for v2 history catch-up: send `0`, ignore on receipt. |
 | `TIME` | `now:time` `tz_offset_min:int` | phone → Palm | phone clock and its UTC offset in minutes |
-| `NOTIF` | `id:uint` `app:text` `conversation:text` `sender:text` `posted:time` `flags:text` `thread:uint` `body:text` | phone → Palm | create or replace notification `id`. `flags` holds letters: `r` = quick reply possible, `m` = the phone owner's own message (a reply, shown as sent, never alerts). Unknown letters are ignored. `thread`: the conversation's stable id (an opaque hash; the title may change, the id does not), `0` if the phone has none: the Palm then groups by app and conversation (or sender). |
+| `NOTIF` | `id:uint` `app:text` `conversation:text` `sender:text` `posted:time` `flags:text` `thread:uint` `body:text` | phone → Palm | create or replace notification `id`. `flags` holds letters: `r` = quick reply possible, `m` = the phone owner's own message (a reply, shown as sent, never alerts). Unknown letters are ignored. `thread`: the conversation's stable id (an opaque hash of the app's conversation shortcut; the title may change, the id does not), `0` if the app gives none: the Palm then groups by app and conversation (or sender). |
 | `NOTIF_DEL` | `id:uint` | phone → Palm | notification gone from the phone |
 | `REPLY` | `seq:uint` `id:uint` `body:text` | Palm → phone | quick reply to notification `id` |
 | `DISMISS` | `seq:uint` `id:uint` | Palm → phone | dismiss notification `id` on the phone |
