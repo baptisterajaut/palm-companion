@@ -1461,9 +1461,10 @@ static void AppEventLoop(void)
 		TraceEvent(&e);
 		TrackMenu(&e);
 		if (e.eType == keyDownEvent && IsNavKey(&e) && !FormInFront()) {
-			/* a menu is open: the 5-way is its own (or the system's), never the form's behind it */
-			if (!MenuHandleEvent(NULL, &e, &err))
-				SysHandleEvent(&e);
+			/* a menu is open: the standard order, the system first. On the Treo it turns the 5-way into menu
+			 * moves; MenuHandleEvent alone closes the menu on page up/down (2026-12-06, as Space Trader shows) */
+			if (!SysHandleEvent(&e))
+				MenuHandleEvent(NULL, &e, &err);
 		} else if (e.eType == keyDownEvent && IsNavKey(&e)) {
 			if (!FrmDispatchEvent(&e))
 				SysHandleEvent(&e);
