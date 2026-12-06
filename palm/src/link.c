@@ -8,17 +8,37 @@
 static UInt16 port;
 static Boolean open_;
 
-Err LinkPickPhone(BtLibDeviceAddressType *addr)
+static Err OpenLib(UInt16 *ref)
+{
+	Err err = SysLibFind(btLibName, ref);
+
+	if (err)
+		err = SysLibLoad(sysFileTLibrary, sysFileCBtLib, ref);
+	return err ? err : BtLibOpen(*ref, false);
+}
+
+UInt16 LinkTrusted(LinkPeer *peers, UInt16 max)
+{
+	UInt16 ref, i, n = 0, total;
+
+	if (OpenLib(&ref))
+		return 0;
+	total = BtLibSecurityNumTrustedDeviceRecords(ref, true);
+	for (i = 0; i < total && n < max; i++) {
+		peers[n].name[0] = 0;
+		if (BtLibSecurityGetTrustedDeviceRecordInfo(ref, i, &peers[n].addr, peers[n].name,
+		                                            sizeof(peers[n].name), NULL, NULL, NULL) == errNone)
+			n++;
+	}
+	BtLibClose(ref);
+	return n;
+}
+
+Err LinkDiscover(BtLibDeviceAddressType *addr)
 {
 	UInt16 ref;
-	Err err;
+	Err err = OpenLib(&ref);
 
-	err = SysLibFind(btLibName, &ref);
-	if (err)
-		err = SysLibLoad(sysFileTLibrary, sysFileCBtLib, &ref);
-	if (err)
-		return err;
-	err = BtLibOpen(ref, false);
 	if (err)
 		return err;
 	err = BtLibDiscoverSingleDevice(ref, "Choisir le t\xe9l\xe9phone", NULL, 0, addr, false, false);

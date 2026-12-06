@@ -3,6 +3,7 @@
 #   make test   -> host unit tests on core/, plus a 68k compile check of core/
 #   make push TREO=<bdaddr>  -> install over Bluetooth OBEX push
 #   make selftest -> build/selftest.prc: the protocol vectors run on the Palm itself
+#   make fake     -> build/companion-fake.prc: the app with a canned phone, for the emulator
 #   make clean
 
 APP      = companion
@@ -69,7 +70,18 @@ $(BUILD)/selftest.prc: $(BUILD)/selftest $(BUILD)/selftest-res.stamp
 
 selftest: $(BUILD)/selftest.prc
 
+# Emulator build: test/fake_link.c replays a phone session in place of Bluetooth.
+FAKE_OBJS = $(filter-out $(BUILD)/src/link.o,$(OBJS)) $(BUILD)/test/fake_link.o
+
+$(BUILD)/companion-fake: $(FAKE_OBJS)
+	$(CC) $(CFLAGS) $^ -o $@
+
+$(BUILD)/companion-fake.prc: $(BUILD)/companion-fake $(BUILD)/res.stamp
+	build-prc $@ "$(NAME)" $(CREATOR) $(BUILD)/companion-fake $(BUILD)/res/*.bin
+
+fake: $(BUILD)/companion-fake.prc
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test push selftest clean
+.PHONY: all test push selftest fake clean

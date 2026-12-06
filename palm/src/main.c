@@ -187,18 +187,51 @@ static void ShowConnectLabel(void)
 
 static void LinkDown(const Char *why)
 {
+	Char msg[48];
+
 	LinkClose();
 	pc_session_stop(&gSession);
-	SetStatus(why);
+	StrCopy(msg, why);
+	if (gSaved.count)
+		StrPrintF(msg + StrLen(msg), ", %u en attente", gSaved.count);
+	SetStatus(msg);
 	ShowConnectLabel();
 }
 
+#define maxPeers 8
+static LinkPeer gPeers[maxPeers];
+static Char *gPeerNames[maxPeers + 1];
+
+/* Picks the phone among the Palm's paired devices, or by a discovery as the last list entry. */
 static Boolean PickPhone(void)
 {
-	Err err = LinkPickPhone(&gConfig.phone);
+	UInt16 n = LinkTrusted(gPeers, maxPeers), i, button;
+	Int16 sel = -1;
+	FormType *frm, *prev = FrmGetActiveForm();
+	ListType *lst;
+	BtLibDeviceAddressType addr;
 
-	if (err)
+	if (n) {
+		for (i = 0; i < n; i++)
+			gPeerNames[i] = gPeers[i].name;
+		gPeerNames[n] = "Rechercher...";
+		frm = FrmInitForm(PhoneForm);
+		FrmSetActiveForm(frm);
+		lst = GetObject(frm, PhoneList);
+		LstSetListChoices(lst, gPeerNames, (Int16)(n + 1));
+		LstSetSelection(lst, 0);
+		button = FrmDoDialog(frm);
+		sel = LstGetSelection(lst);
+		FrmDeleteForm(frm);
+		FrmSetActiveForm(prev);
+		if (button != PhoneOkBtn || sel < 0)
+			return false;
+	}
+	if (sel >= 0 && sel < (Int16)n)
+		addr = gPeers[sel].addr;
+	else if (LinkDiscover(&addr) != errNone)
 		return false;
+	gConfig.phone = addr;
 	gConfig.hasPhone = 1;
 	SaveConfig();
 	return true;
@@ -221,6 +254,8 @@ static void Connect(void)
 	pc_lines_init(&gLines);
 	StoreDumpBegin();
 	pc_session_start(&gSession, "Palm");
+	if (!LinkIsOpen())
+		return; /* HELLO could not be sent: LinkDown set the status */
 	SetStatus("Connect\xe9, synchronisation...");
 	ShowConnectLabel();
 }
@@ -390,7 +425,7 @@ static void OpenDetail(FormType *frm)
 		FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
 }
 
-static void ActionDone(Boolean queued, const Char *what)
+static void ActionDone(Boolean queued, const Char *sent, const Char *waiting)
 {
 	Char msg[48];
 
@@ -399,9 +434,9 @@ static void ActionDone(Boolean queued, const Char *what)
 		return;
 	}
 	if (gSession.state == PC_SESSION_LIVE)
-		StrPrintF(msg, "%s envoy\xe9", what);
+		StrCopy(msg, sent);
 	else
-		StrPrintF(msg, "%s en attente (%u)", what, gSaved.count);
+		StrPrintF(msg, "%s (%u en attente)", waiting, gSaved.count);
 	StrCopy(gStatus, msg);
 	FrmGotoForm(MainForm);
 }
@@ -444,11 +479,11 @@ static Boolean DetailHandleEvent(EventType *e)
 			if (!text || !*text)
 				return true;
 			StoreSetFlag(gDetailId, NF_READ, true);
-			ActionDone(pc_session_reply(&gSession, gDetailId, text), "R\xe9ponse");
+			ActionDone(pc_session_reply(&gSession, gDetailId, text), "R\xe9ponse envoy\xe9\x65", "R\xe9ponse gard\xe9\x65");
 			return true;
 		case DetailDismissBtn:
 			StoreSetFlag(gDetailId, NF_ACTIVE, false);
-			ActionDone(pc_session_dismiss(&gSession, gDetailId), "Effacement");
+			ActionDone(pc_session_dismiss(&gSession, gDetailId), "Effac\xe9\x65 sur le t\xe9l\xe9phone", "Effacement gard\xe9");
 			return true;
 		case DetailBackBtn:
 			FrmGotoForm(MainForm);
@@ -561,6 +596,8 @@ UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 		return 0;
 	}
 	StrCopy(gStatus, gConfig.hasPhone ? "Hors ligne" : "Aucun t\xe9l\xe9phone choisi");
+	if (gSaved.count)
+		StrPrintF(gStatus + StrLen(gStatus), ", %u en attente", gSaved.count);
 	gAutoConnect = gConfig.hasPhone;
 	FrmGotoForm(MainForm);
 	AppEventLoop();

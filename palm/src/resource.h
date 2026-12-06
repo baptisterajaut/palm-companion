@@ -15,6 +15,11 @@
 #define DetailDismissBtn 1105
 #define DetailBackBtn    1106
 
+#define PhoneForm        1200
+#define PhoneList        1201
+#define PhoneOkBtn       1202
+#define PhoneCancelBtn   1203
+
 #define InfoAlert        2000
 
 #endif

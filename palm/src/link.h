@@ -5,8 +5,15 @@
 #include <PalmOS.h>
 #include <BtLib.h>
 
-/* Lets the user pick the phone among nearby devices (system dialog). */
-Err LinkPickPhone(BtLibDeviceAddressType *addr);
+typedef struct {
+	BtLibDeviceAddressType addr;
+	Char name[32];
+} LinkPeer;
+
+/* Devices already paired with the Palm (its trusted device list). Returns how many were written. */
+UInt16 LinkTrusted(LinkPeer *peers, UInt16 max);
+/* Lets the user pick a nearby device (system dialog; the phone must be discoverable). */
+Err LinkDiscover(BtLibDeviceAddressType *addr);
 /* Connects to the phone's serial port service. Blocks behind a system progress dialog. */
 Err LinkOpen(const BtLibDeviceAddressType *addr);
 void LinkClose(void);
