@@ -891,8 +891,8 @@ static Boolean AppHandleEvent(EventType *e)
 	return true;
 }
 
-/* 5-way and arrow keys go to the form before the system: SysHandleEvent may take them for its own focus
- * navigation (hypothesis: the 5-way did nothing on the Treo with the system first). */
+/* 5-way and arrow keys go to an open menu, then the form, before the system: SysHandleEvent may take them for
+ * its own focus navigation (hypothesis: the 5-way did nothing on the Treo with the system first). */
 static Boolean IsNavKey(const EventType *e)
 {
 	WChar c = e->data.keyDown.chr;
@@ -929,7 +929,9 @@ static void AppEventLoop(void)
 		}
 		nav = e.eType == keyDownEvent && IsNavKey(&e);
 		if (nav) {
-			if (FrmDispatchEvent(&e))
+			if (MenuHandleEvent(NULL, &e, &err)) /* an open menu takes the 5-way first */
+				ShowKey(&e, 'M');
+			else if (FrmDispatchEvent(&e))
 				ShowKey(&e, 'F');
 			else
 				ShowKey(&e, SysHandleEvent(&e) ? 'S' : '-');
