@@ -44,9 +44,10 @@ class NotifListener : NotificationListenerService() {
 
     private fun relayed(sbn: StatusBarNotification): Boolean {
         val n = sbn.notification
-        return (sbn.packageName != packageName || n.channelId == TestNotif.CHANNEL) &&
-            n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_GROUP_SUMMARY) == 0 &&
-            Hub.relays(sbn.packageName)
+        // Our own test notification always goes through: it is there to test, whatever apps are picked.
+        val test = sbn.packageName == packageName && n.channelId == TestNotif.CHANNEL
+        return n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_GROUP_SUMMARY) == 0 &&
+            (test || sbn.packageName != packageName && Hub.relays(sbn.packageName))
     }
 
     private fun appLabel(pkg: String): String = try {
