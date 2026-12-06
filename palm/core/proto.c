@@ -22,7 +22,7 @@ static int str_eq(const char *a, const char *b)
 int pc_parse(char *line, uint16_t len, pc_msg *msg)
 {
 	uint16_t i, w;
-	uint8_t n, tabs = 0;
+	uint8_t n, tabs = 0, too_many = 0;
 	char *t;
 
 	if (len == 0)
@@ -34,8 +34,10 @@ int pc_parse(char *line, uint16_t len, pc_msg *msg)
 			return PC_BAD_BYTE;
 		if (line[i] == '\t')
 			tabs++;
+		if (tabs > PC_MAX_FIELDS - 1) /* latch it: tabs wraps past 255 */
+			too_many = 1;
 	}
-	if (tabs > PC_MAX_FIELDS - 1)
+	if (too_many)
 		return PC_TOO_MANY_FIELDS;
 
 	/* Unescape and split in one pass; w never overtakes i, so it works in place. */

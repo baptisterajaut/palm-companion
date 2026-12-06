@@ -15,5 +15,7 @@ tasks.test {
     useJUnitPlatform()
     // Same vectors as the Palm C tests: the spec's executable part.
     // -Pvectors=<file> runs another vectors file (e.g. a deliberately broken one).
-    systemProperty("vectors", findProperty("vectors") ?: rootProject.file("../protocol/vectors.txt").absolutePath)
+    val vectors = findProperty("vectors")?.toString() ?: rootProject.file("../protocol/vectors.txt").absolutePath
+    inputs.file(vectors) // rerun when the vectors change
+    systemProperty("vectors", vectors)
 }

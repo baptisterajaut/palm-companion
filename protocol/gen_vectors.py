@@ -50,6 +50,7 @@ ERR = [
     (b"X\t1\t2\t3\t4\t5\t6\t7\t8", "too_many_fields"),
     (b"X\t\\q\t2\t3\t4\t5\t6\t7\t8", "too_many_fields"),  # before bad_escape
     (b"\t\t\t\t\t\t\t\t", "too_many_fields"),
+    (b"X" + b"\t" * 256, "too_many_fields"),  # a counter wrapping at 256 must not let this pass
     (b"ACK\t\\q", "bad_escape"),
     (b"ACK\t1\\", "bad_escape"),  # backslash ending a field
     (b"ACK\\\t1", "bad_escape"),  # backslash then raw TAB: the TAB is a separator
