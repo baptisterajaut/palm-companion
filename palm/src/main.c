@@ -1075,10 +1075,24 @@ static void NextUnreadHere(FormType *frm)
 	OpenThread(frm);
 }
 
+/* Moves the reply's insertion point by delta characters (the 5-way's left/right). */
+static void MoveCursor(FormType *frm, Int16 delta)
+{
+	FieldType *fld = GetObject(frm, DetailReply);
+	Int16 pos = (Int16)FldGetInsPtPosition(fld) + delta;
+
+	if (FrmGetFocus(frm) != FrmGetObjectIndex(frm, DetailReply))
+		FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
+	if (pos >= 0 && pos <= (Int16)FldGetTextLength(fld))
+		FldSetInsPtPosition(fld, (UInt16)pos);
+}
+
 static Boolean DetailHandleEvent(EventType *e)
 {
 	FormType *frm = FrmGetActiveForm();
 	FieldType *fld;
+	Boolean inField;
+	WChar c;
 
 	switch (e->eType) {
 	case frmOpenEvent:
@@ -1107,28 +1121,44 @@ static Boolean DetailHandleEvent(EventType *e)
 		FldSetInsPtPosition(fld, e->data.fldHeightChanged.currentPos);
 		return true;
 	case keyDownEvent:
-		/* up/down scroll the messages; left goes back and right to the next unread conversation unless a reply
-		 * is being typed (they move the cursor then); center sends the reply */
+		/* up/down scroll the messages; down at the bottom goes into the reply field, up leaves it. Left/right
+		 * move the cursor in a reply being typed, else go back and to the next unread conversation. Center and
+		 * Enter send. Typing outside the field types into it. */
+		inField = gReplyId && FrmGetFocus(frm) == FrmGetObjectIndex(frm, DetailReply);
+		c = e->data.keyDown.chr;
 		if (KeyUp(e)) {
-			ScrollMsgs(frm, -3);
+			if (inField)
+				FrmSetFocus(frm, noFocus);
+			else
+				ScrollMsgs(frm, -3);
 			return true;
 		}
 		if (KeyDown(e)) {
-			ScrollMsgs(frm, 3);
+			if (!inField && gReplyId && gTop >= MaxTop(frm))
+				FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
+			else if (!inField)
+				ScrollMsgs(frm, 3);
 			return true;
 		}
-		if (KeyLeft(e) && ReplyEmpty(frm)) {
+		if ((KeyLeft(e) || KeyRight(e)) && !ReplyEmpty(frm)) {
+			MoveCursor(frm, KeyLeft(e) ? -1 : 1);
+			return true;
+		}
+		if (KeyLeft(e)) {
 			FrmGotoForm(MainForm);
 			return true;
 		}
-		if (KeyRight(e) && ReplyEmpty(frm)) {
+		if (KeyRight(e)) {
 			NextUnreadHere(frm);
 			return true;
 		}
-		if (KeyCenter(e)) {
+		if (KeyCenter(e) || c == chrLineFeed || c == chrCarriageReturn) {
 			Reply(frm);
 			return true;
 		}
+		if (!inField && gReplyId && !(e->data.keyDown.modifiers & commandKeyMask) &&
+		    (c >= chrSpace || c == chrBackspace))
+			FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply)); /* the field takes this key, FrmHandleEvent */
 		break;
 	case ctlSelectEvent:
 		switch (e->data.ctlSelect.controlID) {
@@ -1358,6 +1388,39 @@ static Boolean IsNavKey(const EventType *e)
 	       (c >= vchrRockerUp && c <= vchrRockerCenter);
 }
 
+/* CBA: temporary probe (menu steals no 5-way yet): the last event kinds and what FormInFront sees, drawn at the
+ * bottom of the screen on each 5-way key. Remove once the menu detection is right. */
+static Char gTrace[9];
+
+static void TraceEvent(const EventType *e)
+{
+	Char c = e->eType == winEnterEvent ? 'E' : e->eType == winExitEvent ? 'X' : e->eType == menuOpenEvent ? 'O' :
+	         e->eType == menuCloseEvent ? 'C' : e->eType == menuEvent ? 'M' : e->eType == keyDownEvent ? 'K' : 0;
+
+	if (!c)
+		return;
+	MemMove(gTrace, gTrace + 1, sizeof(gTrace) - 2);
+	gTrace[sizeof(gTrace) - 2] = c;
+}
+
+static void Probe(void)
+{
+	Char s[64];
+	RectangleType r;
+	FormType *frm = FrmGetActiveForm();
+	UInt16 i;
+
+	for (i = 0; i < sizeof(gTrace) - 1; i++)
+		if (!gTrace[i])
+			gTrace[i] = '.';
+	StrPrintF(s, "%s f%d a%lx w%lx m%lx", gTrace, FormInFront(), (UInt32)WinGetActiveWindow(),
+	          (UInt32)(frm ? FrmGetWindowHandle(frm) : 0), (UInt32)MenuGetActiveMenu());
+	RctSetRectangle(&r, 0, 149, 160, 11);
+	WinEraseRectangle(&r, 0);
+	FntSetFont(stdFont);
+	WinDrawChars(s, StrLen(s), 0, 149);
+}
+
 static void AppEventLoop(void)
 {
 	EventType e;
@@ -1375,6 +1438,7 @@ static void AppEventLoop(void)
 			gNote[0] = 0;
 			cleared = true;
 		}
+		TraceEvent(&e);
 		if (e.eType == keyDownEvent && IsNavKey(&e) && !FormInFront()) {
 			/* a menu is open: the 5-way is its own (or the system's), never the form's behind it */
 			if (!MenuHandleEvent(NULL, &e, &err))
@@ -1385,6 +1449,8 @@ static void AppEventLoop(void)
 		} else if (!SysHandleEvent(&e) && !MenuHandleEvent(NULL, &e, &err) && !AppHandleEvent(&e)) {
 			FrmDispatchEvent(&e);
 		}
+		if (e.eType == keyDownEvent && IsNavKey(&e))
+			Probe(); /* after the key's handling, so a list redraw does not cover it */
 		if (cleared && !EvtEventAvail()) {
 			cleared = false;
 			if (!gNote[0])
