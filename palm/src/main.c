@@ -401,7 +401,6 @@ static Boolean DisplayOn(void)
 
 static UInt16 gTones;              /* Tones Library refNum, 0 if not open */
 static Boolean gLedOn;             /* "new message" LED lit while the screen was off */
-static Char gToneDiag[40];         /* CBA: diagnostic of the last tone attempt, shown on wake; remove once tones work */
 
 /* The Treo's SMS tone with the user's SMS sound settings (TonesLib.h:183 and :109, TonesLibTypes.h:258-291),
  * vibrating per the ring switch position (HsExtCommon.h:503). */
@@ -409,37 +408,20 @@ static void PlayMessageTone(void)
 {
 	SoundPreference p;
 	UInt32 ring = hsAttrRingSwitchLoud;
-	Boolean loud, vibrate;
-	UInt16 state;
-	Err err;
+	UInt16 state = kIndicatorAlertSMS;
 
-	if (!gTones) {
-		/* like PalmOne/Samples/_RingTone (RingTone.c:405-410): no TonesLibOpen */
-		if (SysLibFind(tonesLibName, &gTones) && SysLibLoad(tonesLibType, tonesLibCreator, &gTones))
-			gTones = 0;
-	}
-	if (!gTones) {
-		StrCopy(gToneDiag, "tones: pas de lib");
+	/* like PalmOne/Samples/_RingTone (RingTone.c:405-410): no TonesLibOpen */
+	if (!gTones && SysLibFind(tonesLibName, &gTones) && SysLibLoad(tonesLibType, tonesLibCreator, &gTones))
+		gTones = 0;
+	if (!gTones || TonesLibGetSoundPrefs(gTones, soundPrefTypeSMS, &p) || !p.tonePrefs.smsSoundPrefs.msgAlert)
 		return;
-	}
-	MemSet(&p, sizeof(p), 0);
-	err = TonesLibGetSoundPrefs(gTones, soundPrefTypeSMS, &p);
 	HsAttrGet(hsAttrRingSwitch, 0, &ring);
-	loud = ring == hsAttrRingSwitchLoud;
-	StrPrintF(gToneDiag, "p%x a%uL%uv%u %u%u", err, (UInt16)p.tonePrefs.smsSoundPrefs.msgAlert, (UInt16)loud,
-	          (UInt16)p.soundOnVolume, (UInt16)p.soundOnVibrate, (UInt16)p.soundOffVibrate);
-	if (err || !p.tonePrefs.smsSoundPrefs.msgAlert)
-		return;
-	vibrate = loud ? p.soundOnVibrate : p.soundOffVibrate;
-	err = TonesLibPlayTone(gTones, p.tonePrefs.smsSoundPrefs.messageTone, 1, loud ? p.soundOnVolume : toneVolumeOff,
-	                       vibrate ? toneVibrateSMS : toneVibrateNone, true); /* blocking, as RingTone.c:227; non-blocking gave 0x9009 NotAllowed */
-	StrPrintF(gToneDiag + StrLen(gToneDiag), " t%x", err);
-	if (vibrate) {
-		/* CBA: also the vibrator directly, until we know whether a muted tone vibrates by itself */
-		state = kIndicatorAlertSMS;
-		err = HsIndicatorState(2, kIndicatorTypeVibrator, &state);
-		StrPrintF(gToneDiag + StrLen(gToneDiag), " b%x", err);
-	}
+	if (ring == hsAttrRingSwitchLoud)
+		/* blocking, as RingTone.c:227: non-blocking was refused (0x9009 tonesLibErrNotAllowed) */
+		TonesLibPlayTone(gTones, p.tonePrefs.smsSoundPrefs.messageTone, 1, p.soundOnVolume,
+		                 p.soundOnVibrate ? toneVibrateSMS : toneVibrateNone, true);
+	else if (p.soundOffVibrate)
+		HsIndicatorState(2, kIndicatorTypeVibrator, &state); /* silent: no muted tone, just the vibrator */
 }
 
 /* LED on as for a new SMS until the screen comes back (HsExt.h:572). */
@@ -851,7 +833,7 @@ static void AppEventLoop(void)
 		if (gAsleepShown != gAsleepCount && DisplayOn()) {
 			Char msg[48];
 			gAsleepShown = gAsleepCount;
-			StrPrintF(msg, "%u %s", gAsleepCount, gToneDiag);
+			StrPrintF(msg, "Connect\xe9, %u re\xe7ue(s) \xe9\x63ran \xe9teint", gAsleepCount);
 			SetStatus(msg);
 		}
 		if (gDirty)
