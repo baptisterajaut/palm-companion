@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "palmcompanion"
-include(":protocol")
+include(":protocol", ":app")

@@ -1,0 +1,153 @@
+package palmcompanion.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothServerSocket
+import android.bluetooth.BluetoothSocket
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import palmcompanion.protocol.LineSplitter
+import palmcompanion.protocol.Notif
+import palmcompanion.protocol.PhoneSession
+import java.io.IOException
+import java.util.TimeZone
+import java.util.UUID
+
+/**
+ * Foreground service holding the Bluetooth serial (SPP) server the Palm connects to.
+ * One Palm at a time: a new connection replaces the previous one.
+ */
+class LinkService : Service() {
+    @Volatile
+    private var server: BluetoothServerSocket? = null
+
+    @Volatile
+    private var client: BluetoothSocket? = null
+    private var acceptThread: Thread? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        Hub.init(this)
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Liaison Palm", NotificationManager.IMPORTANCE_MIN))
+        startForeground(1, statusNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        acceptThread = Thread(::acceptLoop, "spp-accept").apply { start() }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+
+    override fun onDestroy() {
+        acceptThread?.interrupt()
+        closeQuietly(server)
+        closeQuietly(client)
+        super.onDestroy()
+    }
+
+    private fun statusNotification(): Notification =
+        Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setContentTitle("Palm Companion")
+            .setContentText(Hub.status)
+            .setOngoing(true)
+            .build()
+
+    private fun setStatus(s: String) {
+        Hub.status = s
+        Hub.log(s)
+        getSystemService(NotificationManager::class.java).notify(1, statusNotification())
+    }
+
+    private fun acceptLoop() {
+        val adapter = getSystemService(BluetoothManager::class.java).adapter
+        while (!Thread.currentThread().isInterrupted) {
+            try {
+                // CBA: secure (authenticated + encrypted) RFCOMM; switch to the insecure variant if the Treo's BT 1.1 stack refuses it.
+                val srv = adapter.listenUsingRfcommWithServiceRecord("Palm Companion", SPP_UUID)
+                server = srv
+                setStatus("En attente du Palm")
+                while (true) {
+                    val sock = srv.accept()
+                    closeQuietly(client) // a new Palm connection replaces the old one
+                    client = sock
+                    Thread({ serve(sock) }, "spp-session").start()
+                }
+            } catch (e: IOException) {
+                setStatus("Bluetooth indisponible: ${e.message}")
+            } catch (e: SecurityException) {
+                setStatus("Permission Bluetooth manquante")
+            }
+            closeQuietly(server)
+            try {
+                Thread.sleep(10_000) // Bluetooth off or busy: retry later
+            } catch (e: InterruptedException) {
+                return
+            }
+        }
+    }
+
+    /** Runs one Palm session until the link drops. */
+    private fun serve(sock: BluetoothSocket) {
+        val name = try { sock.remoteDevice.name } catch (e: SecurityException) { null } ?: sock.remoteDevice.address
+        val out = sock.outputStream
+        val session = PhoneSession(object : PhoneSession.Host {
+            override fun send(line: ByteArray) = out.write(line) // CBA: blocking write under Hub.lock; a stalled link stalls the listener too
+            override fun close(reason: String) { setStatus(reason); closeQuietly(sock) }
+            override fun log(msg: String) = Hub.log(msg)
+            override fun nowSeconds() = System.currentTimeMillis() / 1000
+            override fun tzOffsetMinutes() = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+            override fun activeNotifs(): List<Pair<Long, Notif>> = Hub.store.snapshot()
+            override fun reply(id: Long, text: String) = withKey(id) { l, k -> l.reply(k, text) }
+            override fun dismiss(id: Long) = withKey(id) { l, k -> l.dismiss(k) }
+            override fun callAction(action: String) = Hub.log("CBA: call control comes in phase 5 ($action)")
+            override var lastSeq: Long
+                get() = Hub.lastSeq
+                set(v) { Hub.lastSeq = v }
+        })
+        synchronized(Hub.lock) { Hub.session = session }
+        setStatus("Palm connecté: $name")
+        val lines = LineSplitter()
+        val buf = ByteArray(1024)
+        try {
+            val input = sock.inputStream
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break // targetSdk 37: end of stream on disconnect
+                for (i in 0 until n) {
+                    when (val ev = lines.push(buf[i])) {
+                        is LineSplitter.Event.Line -> synchronized(Hub.lock) { session.onLine(ev.bytes) } // lock order: Hub, then session
+                        is LineSplitter.Event.Dropped -> Hub.log("dropped overlong line")
+                        null -> {}
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            // link dropped
+        } finally {
+            synchronized(Hub.lock) { if (Hub.session === session) Hub.session = null }
+            closeQuietly(sock)
+            if (client === sock) setStatus("Palm déconnecté")
+        }
+    }
+
+    /** Runs [act] on the Android notification behind Palm id [id]; refused for good if it is gone. */
+    private fun withKey(id: Long, act: (NotifListener, String) -> Unit) {
+        val key = Hub.store.keyOf(id) ?: return Hub.log("action on unknown id $id")
+        val l = Hub.listener ?: return Hub.log("notification access not granted")
+        act(l, key)
+    }
+
+    private fun closeQuietly(c: java.io.Closeable?) {
+        try { c?.close() } catch (e: IOException) {}
+    }
+
+    companion object {
+        const val CHANNEL = "link"
+        val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805f9b34fb")
+    }
+}
