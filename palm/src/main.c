@@ -1407,40 +1407,6 @@ static Boolean IsNavKey(const EventType *e)
 	       (c >= vchrRockerUp && c <= vchrRockerCenter);
 }
 
-/* CBA: temporary probe (menu steals no 5-way yet): the last event kinds and what FormInFront sees, drawn at the
- * bottom of the screen on each 5-way key. Remove once the menu detection is right. */
-static Char gTrace[9];
-
-static void TraceEvent(const EventType *e)
-{
-	Char c = e->eType == winEnterEvent ? 'E' : e->eType == winExitEvent ? 'X' : e->eType == menuOpenEvent ? 'O' :
-	         e->eType == menuCloseEvent ? 'C' : e->eType == menuEvent ? 'M' : e->eType == keyDownEvent ? 'K' : 0;
-
-	if (!c)
-		return;
-	MemMove(gTrace, gTrace + 1, sizeof(gTrace) - 2);
-	gTrace[sizeof(gTrace) - 2] = c;
-}
-
-static void Probe(const EventType *e)
-{
-	Char s[64];
-	RectangleType r;
-	FormType *frm = FrmGetActiveForm();
-	UInt16 i;
-
-	for (i = 0; i < sizeof(gTrace) - 1; i++)
-		if (!gTrace[i])
-			gTrace[i] = '.';
-	StrPrintF(s, "%s f%d a%lx w%lx m%lx k%x/%x", gTrace, FormInFront(), (UInt32)WinGetActiveWindow(),
-	          (UInt32)(frm ? FrmGetWindowHandle(frm) : 0), (UInt32)MenuGetActiveMenu(), e->data.keyDown.chr,
-	          e->data.keyDown.modifiers);
-	RctSetRectangle(&r, 0, 149, 160, 11);
-	WinEraseRectangle(&r, 0);
-	FntSetFont(stdFont);
-	WinDrawChars(s, StrLen(s), 0, 149);
-}
-
 static void AppEventLoop(void)
 {
 	EventType e;
@@ -1458,7 +1424,6 @@ static void AppEventLoop(void)
 			gNote[0] = 0;
 			cleared = true;
 		}
-		TraceEvent(&e);
 		TrackMenu(&e);
 		if (e.eType == keyDownEvent && IsNavKey(&e) && !FormInFront()) {
 			/* a menu is open: the standard order, the system first. On the Treo it turns the 5-way into menu
@@ -1471,9 +1436,6 @@ static void AppEventLoop(void)
 		} else if (!SysHandleEvent(&e) && !MenuHandleEvent(NULL, &e, &err) && !AppHandleEvent(&e)) {
 			FrmDispatchEvent(&e);
 		}
-		if (e.eType == keyDownEvent && (IsNavKey(&e) || e.data.keyDown.chr == chrLineFeed ||
-		                                e.data.keyDown.chr == chrCarriageReturn))
-			Probe(&e); /* after the key's handling, so a list redraw does not cover it */
 		if (cleared && !EvtEventAvail()) {
 			cleared = false;
 			if (!gNote[0])
