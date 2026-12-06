@@ -1,0 +1,123 @@
+package palmcompanion.protocol
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class PhoneSessionTest {
+    private val msg = Notif("WhatsApp", "Famille", "Maman", 1_700_000_000, true, "Tu viens dîner ?")
+
+    private class FakeHost : PhoneSession.Host {
+        val out = ArrayList<String>()
+        val done = ArrayList<String>()
+        var closed: String? = null
+        val notifs = ArrayList<Pair<Long, Notif>>()
+        override var lastSeq = 0L
+
+        override fun send(line: ByteArray) {
+            assertTrue(line.last() == 0x0A.toByte())
+            out += PalmText.decode(line.copyOf(line.size - 1))
+        }
+
+        override fun close(reason: String) { closed = reason }
+        override fun log(msg: String) {}
+        override fun nowSeconds() = 1_800_000_000L
+        override fun tzOffsetMinutes() = 60
+        override fun activeNotifs() = notifs
+        override fun reply(id: Long, text: String) { done += "reply $id $text" }
+        override fun dismiss(id: Long) { done += "dismiss $id" }
+        override fun callAction(action: String) { done += "call $action" }
+    }
+
+    private fun PhoneSession.palm(line: String) = onLine(PalmText.encode(line))
+
+    @Test
+    fun helloDumpsState() {
+        val h = FakeHost().apply { notifs += 7L to Notif("Signal", "", "Léa", 1_700_000_001, false, "a\tb") }
+        val s = PhoneSession(h)
+        s.posted(1, msg) // before HELLO: nothing goes out
+        s.palm("HELLO\t1\tTreo 650\t0")
+        assertEquals(
+            listOf(
+                "HELLO\t1\tAndroid\t0", "TIME\t1800000000\t60",
+                "NOTIF\t7\tSignal\t\tLéa\t1700000001\t\ta\\tb", "STATE_END",
+            ),
+            h.out,
+        )
+        s.posted(8, msg)
+        s.removed(7)
+        assertEquals(listOf("NOTIF\t8\tWhatsApp\tFamille\tMaman\t1700000000\tr\tTu viens dîner ?", "NOTIF_DEL\t7"), h.out.drop(4))
+    }
+
+    @Test
+    fun actionsRunOncePerSeq() {
+        val h = FakeHost()
+        val s = PhoneSession(h)
+        s.palm("REPLY\t1\t8\tavant hello") // ignored, no ACK: the Palm resends it after the dump
+        s.palm("HELLO\t1\tTreo\t0")
+        h.out.clear()
+        s.palm("REPLY\t1\t8\tOui j'arrive")
+        s.palm("REPLY\t1\t8\tOui j'arrive") // resent after a lost ACK
+        s.palm("DISMISS\t2\t9")
+        s.palm("CALL_ACT\t3\treject")
+        assertEquals(listOf("reply 8 Oui j'arrive", "dismiss 9", "call reject"), h.done)
+        assertEquals(listOf("ACK\t1", "ACK\t1", "ACK\t2", "ACK\t3"), h.out)
+        assertEquals(3, h.lastSeq)
+    }
+
+    @Test
+    fun badInputIsDropped() {
+        val h = FakeHost()
+        val s = PhoneSession(h)
+        s.palm("HELLO\t1\tTreo\t0")
+        h.out.clear()
+        s.palm("REPLY\t01\t8\tx") // bad seq: no ACK possible
+        s.palm("garbage")
+        s.palm("FUTURE_THING\t1")
+        s.onLine(ByteArray(0))
+        s.palm("DISMISS\t4\tnope") // bad id: refused for good, still ACKed
+        assertEquals(listOf("ACK\t4"), h.out)
+        assertEquals(emptyList(), h.done)
+    }
+
+    @Test
+    fun wrongVersionCloses() {
+        val h = FakeHost()
+        PhoneSession(h).palm("HELLO\t2\tTreo\t0")
+        assertNotNull(h.closed)
+        assertEquals(emptyList(), h.out)
+    }
+
+    @Test
+    fun longNotifIsCut() {
+        val n = msg.copy(sender = "S".repeat(500), body = "\\".repeat(2000))
+        val line = Proto.format(PhoneSession.notifLine(1, n))
+        assertNotNull(line)
+        assertTrue(line.size in Proto.MAX_LINE - 2..Proto.MAX_LINE) // a 2-byte escape may not fit the last slot
+        val parsed = Proto.parse(line.copyOf(line.size - 1)) as Proto.Result.Ok
+        assertEquals(PhoneSession.SHORT_FIELD, parsed.fields[4].size)
+        assertEquals(0x85.toByte(), parsed.fields[7].last())
+    }
+}
+
+class NotifStoreTest {
+    private fun n(body: String) = Notif("WhatsApp", "Famille", "Maman", 1, true, body)
+
+    @Test
+    fun itemsKeepIdsAndOnlyChangesAreSent() {
+        val st = NotifStore(100)
+        assertEquals(listOf(100L to n("a"), 101L to n("b")), st.update("k1", listOf("m1" to n("a"), "m2" to n("b"))))
+        // the app re-posts with the oldest message dropped and a new one: m1 is kept, only m3 is new
+        assertEquals(listOf(102L to n("c")), st.update("k1", listOf("m2" to n("b"), "m3" to n("c"))))
+        assertEquals(listOf(103L to n("x")), st.update("k2", listOf("" to n("x"))))
+        assertEquals(listOf(103L to n("y")), st.update("k2", listOf("" to n("y")))) // plain notif edited in place
+        assertEquals("k1", st.keyOf(101))
+        assertEquals(listOf(100L, 101L, 102L, 103L), st.snapshot().map { it.first })
+        assertEquals(listOf(100L, 101L, 102L), st.remove("k1"))
+        assertNull(st.keyOf(101))
+        assertEquals(emptyList(), st.remove("k1"))
+        assertEquals(104, st.nextId)
+    }
+}
