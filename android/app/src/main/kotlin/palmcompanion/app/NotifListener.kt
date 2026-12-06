@@ -69,40 +69,19 @@ class NotifListener : NotificationListenerService() {
             val list = Notification.MessagingStyle.Message.getMessagesFromBundleArray(messages)
             // A message with no sender is the phone owner's own (e.g. a reply sent from the Palm).
             val self = x.getParcelable(Notification.EXTRA_MESSAGING_PERSON, Person::class.java)?.name?.toString() ?: ""
-            // Seen with WhatsApp's "X vous a cité": a message with no text. Its notification text stands in.
-            // CBA: the log describes such notifications (keys, types, lengths; no content) until we know their shape.
-            val fallback = (x.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: x.getCharSequence(Notification.EXTRA_TEXT))
-                ?.toString() ?: ""
-            if (list.any { it.text.isNullOrBlank() }) Hub.log("blank message from ${sbn.packageName}: ${shape(x, list)}")
             return list.map { m ->
                 val sender = m.senderPerson?.name?.toString() ?: self
                 // Persisted (Hub): a hash, so neither the sender nor the text lands on disk. toString(): a Spanned
                 // text's hashCode may cover its spans, not stable across processes.
                 "${m.timestamp}/${(sender + "\u0000" + m.text?.toString()).hashCode()}" to
-                    Notif(app, conversation, sender, m.timestamp / 1000, canReply,
-                        m.text?.toString()?.takeIf { it.isNotBlank() } ?: fallback, mine = m.senderPerson == null)
+                    Notif(app, conversation, sender, m.timestamp / 1000, canReply, m.text?.toString() ?: "",
+                        mine = m.senderPerson == null)
             }
         }
         val body = (x.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: x.getCharSequence(Notification.EXTRA_TEXT))
             ?.toString() ?: ""
         if (title.isEmpty() && body.isEmpty()) return emptyList()
         return listOf("" to Notif(app, "", title, sbn.postTime / 1000, canReply, body))
-    }
-
-    /** The notification's extras and messages as keys, types and lengths only: no text leaves the phone's log. */
-    private fun shape(x: Bundle, list: List<Notification.MessagingStyle.Message>): String {
-        fun describe(b: Bundle?): String = b?.keySet()?.sorted()?.joinToString(",") { k ->
-            @Suppress("DEPRECATION") val v = b.get(k)
-            "$k=" + when (v) {
-                is CharSequence -> "cs${v.length}"
-                null -> "null"
-                else -> v.javaClass.simpleName
-            }
-        } ?: "-"
-        val msgs = list.joinToString(" | ") { m ->
-            "text=${m.text?.length ?: "null"} mime=${m.dataMimeType} sender=${m.senderPerson != null} extras{${describe(m.extras)}}"
-        }
-        return "extras{${describe(x)}} messages[$msgs]"
     }
 
     private fun replyAction(n: Notification): Notification.Action? =
