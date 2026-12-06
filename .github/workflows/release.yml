@@ -33,9 +33,10 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # Signed with the release key (secrets ANDROID_KEYSTORE_*), so it installs over earlier releases.
-          [ -f dist/app-release.apk ] || { echo "no signed app-release.apk: set the ANDROID_KEYSTORE_* secrets" >&2; exit 1; }
-          mv dist/app-release.apk "dist/palm-companion-$TAG.apk"
-          rm dist/app-debug.apk
+          # The android artifact keeps its subfolders: dist/debug/app-debug.apk, dist/release/app-release.apk.
+          [ -f dist/release/app-release.apk ] || { echo "no signed app-release.apk: set the ANDROID_KEYSTORE_* secrets" >&2; exit 1; }
+          mv dist/release/app-release.apk "dist/palm-companion-$TAG.apk"
+          rm -r dist/debug dist/release
           ls -l dist
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Palm Companion $TAG" \
             --notes "companion-en.prc / companion-fr.prc: the Palm OS app (Treo 650, English or French). palm-companion-$TAG.apk: the Android app (Android 13+)."
