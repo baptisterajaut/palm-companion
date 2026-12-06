@@ -52,6 +52,8 @@ def rfcomm_channels(block):
     """RFCOMM channel numbers: offered in an SDP record, or opened by a SABM frame (channel = dlci / 2)."""
     found = []
     lines = [l.strip() for l in block]
+    if any("(UIH)" in l for l in lines):
+        return found  # payload frame: the channel is already known from its SABM
     for i, l in enumerate(lines):
         if l == "RFCOMM (0x0003)":
             for nxt in lines[i + 1:i + 4]:
