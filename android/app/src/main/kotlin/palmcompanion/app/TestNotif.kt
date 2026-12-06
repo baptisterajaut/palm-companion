@@ -21,24 +21,24 @@ object TestNotif {
     private const val KEY = "reply"
     private var start = 0L // CBA: lost if the process dies between post and reply; fine for a test notification
 
-    fun post(ctx: Context, lines: List<Pair<String, String>> = listOf("Testeur" to "Ceci est un test. Réponds-moi depuis le Palm !")) {
+    /** Posts the test conversation: the tester's message, then the user's [reply] if there is one. */
+    fun post(ctx: Context, reply: String? = null) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Test", NotificationManager.IMPORTANCE_DEFAULT))
-        val me = Person.Builder().setName("Moi").build()
-        val style = Notification.MessagingStyle(me).setConversationTitle("Test Palm Companion")
-        if (lines.size == 1) start = System.currentTimeMillis() // a fresh conversation
-        lines.forEachIndexed { i, (who, text) ->
-            // Stable timestamps: a messaging app keeps each message's time when it re-posts the conversation.
-            style.addMessage(text, start + i * 1000L, if (who == "Moi") null else Person.Builder().setName(who).build())
-        }
-        val reply = PendingIntent.getBroadcast(
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, ctx.getString(R.string.test_channel), NotificationManager.IMPORTANCE_DEFAULT))
+        val me = Person.Builder().setName(ctx.getString(R.string.test_me)).build()
+        val style = Notification.MessagingStyle(me).setConversationTitle(ctx.getString(R.string.test_title))
+        if (reply == null) start = System.currentTimeMillis() // a fresh conversation
+        // Stable timestamps: a messaging app keeps each message's time when it re-posts the conversation.
+        style.addMessage(ctx.getString(R.string.test_message), start, Person.Builder().setName(ctx.getString(R.string.test_sender)).build())
+        if (reply != null) style.addMessage(reply, start + 1000L, null as Person?) // no sender: the user
+        val replyIntent = PendingIntent.getBroadcast(
             ctx, 0, Intent(ctx, TestReplyReceiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE, // mutable: RemoteInput fills it in
         )
-        val action = Notification.Action.Builder(null, "Répondre", reply)
-            .addRemoteInput(RemoteInput.Builder(KEY).setLabel("Réponse").build())
+        val action = Notification.Action.Builder(null, ctx.getString(R.string.test_reply_action), replyIntent)
+            .addRemoteInput(RemoteInput.Builder(KEY).setLabel(ctx.getString(R.string.test_reply_label)).build())
             .build()
-        Hub.log("posting test notification (${lines.size} messages)")
+        Hub.log("posting test notification (${if (reply == null) 1 else 2} messages)")
         nm.notify(
             ID,
             Notification.Builder(ctx, CHANNEL)
@@ -54,7 +54,7 @@ object TestNotif {
         override fun onReceive(ctx: Context, intent: Intent) {
             val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY)?.toString() ?: return
             Hub.log("test reply received: $text")
-            post(ctx, listOf("Testeur" to "Ceci est un test. Réponds-moi depuis le Palm !", "Moi" to text))
+            post(ctx, text)
         }
     }
 }

@@ -1,4 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- English, the source language. French in values-fr. -->
 <resources>
-    <string name="app_name">Palm Companion</string>
+    <string name="app_name" translatable="false">Palm Companion</string>
+
+    <!-- settings screen -->
+    <string name="grant_permissions">Allow Bluetooth and notifications</string>
+    <string name="associate_palm">Associate the Palm</string>
+    <string name="notification_access">Notification access</string>
+    <string name="start_link">Start the link</string>
+    <string name="test_notification">Test notification</string>
+    <string name="relay_all">Relay all apps</string>
+    <string name="allow_bluetooth_first">Allow Bluetooth first</string>
+    <string name="pair_palm_first">Pair the Palm in the Bluetooth settings first</string>
+    <string name="which_device">Which device is the Palm?</string>
+    <string name="association_refused">Association refused: %1$s</string>
+    <string name="granted">ok</string>
+    <string name="not_granted">not granted</string>
+    <string name="no_association">none (the Palm will be refused)</string>
+    <!-- link status, associated devices, Bluetooth permission, notification access -->
+    <string name="status_details">%1$s\nAssociated devices: %2$s\nBluetooth: %3$s · Notification access: %4$s</string>
+
+    <!-- link status: settings screen and the ongoing notification -->
+    <string name="link_channel">Palm link</string>
+    <string name="palm_not_connected">Palm not connected</string>
+    <string name="waiting_for_palm">Waiting for the Palm</string>
+    <string name="bluetooth_unavailable">Bluetooth unavailable: %1$s</string>
+    <string name="bluetooth_permission_missing">Bluetooth permission missing</string>
+    <string name="palm_connected">Palm connected: %1$s</string>
+    <string name="palm_disconnected">Palm disconnected</string>
+
+    <!-- test notification: relayed to the Palm, so shown there too -->
+    <string name="test_channel">Test</string>
+    <string name="test_title">Test Palm Companion</string>
+    <string name="test_sender">Tester</string>
+    <string name="test_message">This is a test. Reply from the Palm!</string>
+    <string name="test_me">Me</string>
+    <string name="test_reply_action">Reply</string>
+    <string name="test_reply_label">Reply</string>
 </resources>

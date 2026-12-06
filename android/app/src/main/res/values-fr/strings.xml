@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- settings screen -->
+    <string name="grant_permissions">Autoriser Bluetooth et notifications</string>
+    <string name="associate_palm">Associer le Palm</string>
+    <string name="notification_access">Accès aux notifications</string>
+    <string name="start_link">Démarrer la liaison</string>
+    <string name="test_notification">Notification de test</string>
+    <string name="relay_all">Relayer toutes les applis</string>
+    <string name="allow_bluetooth_first">Autorise d\'abord le Bluetooth</string>
+    <string name="pair_palm_first">Appaire d\'abord le Palm dans les réglages Bluetooth</string>
+    <string name="which_device">Quel appareil est le Palm ?</string>
+    <string name="association_refused">Association refusée : %1$s</string>
+    <string name="granted">ok</string>
+    <string name="not_granted">à autoriser</string>
+    <string name="no_association">aucun (le Palm sera refusé)</string>
+    <string name="status_details">%1$s\nAppareils associés : %2$s\nBluetooth : %3$s · Accès notifications : %4$s</string>
+
+    <!-- link status -->
+    <string name="link_channel">Liaison Palm</string>
+    <string name="palm_not_connected">Palm non connecté</string>
+    <string name="waiting_for_palm">En attente du Palm</string>
+    <string name="bluetooth_unavailable">Bluetooth indisponible : %1$s</string>
+    <string name="bluetooth_permission_missing">Permission Bluetooth manquante</string>
+    <string name="palm_connected">Palm connecté : %1$s</string>
+    <string name="palm_disconnected">Palm déconnecté</string>
+
+    <!-- test notification -->
+    <string name="test_channel">Test</string>
+    <string name="test_title">Test Palm Companion</string>
+    <string name="test_sender">Testeur</string>
+    <string name="test_message">Ceci est un test. Réponds-moi depuis le Palm !</string>
+    <string name="test_me">Moi</string>
+    <string name="test_reply_action">Répondre</string>
+    <string name="test_reply_label">Réponse</string>
+</resources>

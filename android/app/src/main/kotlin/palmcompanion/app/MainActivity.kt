@@ -43,20 +43,20 @@ class MainActivity : Activity() {
         }
         status = TextView(this).apply { textSize = 16f }
         root.addView(status)
-        root.addView(button("Autoriser Bluetooth et notifications") {
+        root.addView(button(R.string.grant_permissions) {
             requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS), 1)
         })
-        root.addView(button("Associer le Palm") { pickTreo() })
-        root.addView(button("Accès aux notifications") {
+        root.addView(button(R.string.associate_palm) { pickTreo() })
+        root.addView(button(R.string.notification_access) {
             startActivity(
                 Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
                     .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, ComponentName(this, NotifListener::class.java).flattenToString())
             )
         })
-        root.addView(button("Démarrer la liaison") { startForegroundService(Intent(this, LinkService::class.java)) })
-        root.addView(button("Notification de test") { TestNotif.post(this) })
+        root.addView(button(R.string.start_link) { startForegroundService(Intent(this, LinkService::class.java)) })
+        root.addView(button(R.string.test_notification) { TestNotif.post(this) })
         root.addView(Switch(this).apply {
-            text = "Relayer toutes les applis"
+            setText(R.string.relay_all)
             isChecked = Hub.forwardAll
             setOnCheckedChangeListener { _, on -> Hub.forwardAll = on; showApps() }
         })
@@ -107,12 +107,12 @@ class MainActivity : Activity() {
         val bonded = try {
             getSystemService(BluetoothManager::class.java).adapter.bondedDevices.toList()
         } catch (e: SecurityException) {
-            return toastStatus("Autorise d'abord le Bluetooth")
+            return toastStatus(getString(R.string.allow_bluetooth_first))
         }
-        if (bonded.isEmpty()) return toastStatus("Appaire d'abord le Palm dans les réglages Bluetooth")
+        if (bonded.isEmpty()) return toastStatus(getString(R.string.pair_palm_first))
         val names = bonded.map { d -> (try { d.name } catch (e: SecurityException) { null } ?: "?") + "  " + d.address }
         AlertDialog.Builder(this)
-            .setTitle("Quel appareil est le Palm ?")
+            .setTitle(R.string.which_device)
             .setItems(names.toTypedArray()) { _, i -> associate(bonded[i].address) }
             .show()
     }
@@ -132,7 +132,7 @@ class MainActivity : Activity() {
                 refresh()
             }
 
-            override fun onFailure(error: CharSequence?) = toastStatus("Association refusée : $error")
+            override fun onFailure(error: CharSequence?) = toastStatus(getString(R.string.association_refused, error))
         })
     }
 
@@ -140,16 +140,18 @@ class MainActivity : Activity() {
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
     }
 
-    private fun button(label: String, onClick: () -> Unit) = Button(this).apply { text = label; setOnClickListener { onClick() } }
+    private fun button(label: Int, onClick: () -> Unit) = Button(this).apply { setText(label); setOnClickListener { onClick() } }
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
     private fun refresh() {
-        val bt = if (granted(Manifest.permission.BLUETOOTH_CONNECT)) "ok" else "à autoriser"
-        val access = if (Hub.listener != null) "ok" else "à autoriser"
+        val ok = getString(R.string.granted)
+        val no = getString(R.string.not_granted)
+        val bt = if (granted(Manifest.permission.BLUETOOTH_CONNECT)) ok else no
+        val access = if (Hub.listener != null) ok else no
         val devices = cdm.myAssociations.mapNotNull { it.deviceMacAddress?.toString()?.uppercase() }
-        val treo = devices.joinToString().ifEmpty { "aucun (le Palm sera refusé)" }
-        status.text = "${Hub.status}\nAppareils associés : $treo\nBluetooth : $bt · Accès notifications : $access"
+        val treo = devices.joinToString().ifEmpty { getString(R.string.no_association) }
+        status.text = getString(R.string.status_details, Hub.status, treo, bt, access)
     }
 
     /** The allowlist: every launchable app, checked when relayed. Hidden while everything is relayed. */

@@ -108,7 +108,7 @@ class NotifListener : NotificationListenerService() {
     private fun threadId(sbn: StatusBarNotification): Long {
         val shortcut = sbn.notification.shortcutId
         if (threadSourceLogged.add(sbn.packageName))
-            Hub.log("threads of ${sbn.packageName}: ${if (shortcut != null) "shortcut" else "titre"}")
+            Hub.log("threads of ${sbn.packageName}: ${if (shortcut != null) "shortcut" else "title"}")
         if (shortcut == null) return 0
         val h = (sbn.packageName + "\u0000" + shortcut).hashCode().toLong() and 0xFFFFFFFFL
         return if (h == 0L) 1 else h

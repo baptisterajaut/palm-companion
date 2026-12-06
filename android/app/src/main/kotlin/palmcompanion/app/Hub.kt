@@ -44,9 +44,9 @@ object Hub {
         l.requestUnbind()
     }
 
-    /** Last connection state, for the settings screen. */
+    /** Last connection state, for the settings screen, in the UI language (set from init on). */
     @Volatile
-    var status: String = "Palm non connecté"
+    var status: String = ""
 
     /** Called on a status change, from any thread; set by the visible settings screen. */
     @Volatile
@@ -55,6 +55,7 @@ object Hub {
     fun init(ctx: Context) {
         synchronized(lock) {
             if (::prefs.isInitialized) return
+            status = ctx.getString(R.string.palm_not_connected)
             prefs = ctx.applicationContext.getSharedPreferences("state", Context.MODE_PRIVATE)
             // The store survives restarts so an item keeps its Palm id while its notification lives.
             storeFile = AtomicFile(File(ctx.applicationContext.filesDir, "notifs.bin"))
