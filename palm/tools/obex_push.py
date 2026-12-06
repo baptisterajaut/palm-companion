@@ -1,7 +1,8 @@
 """Push one file to a Bluetooth device over OBEX Object Push (BlueZ obexd, session bus).
 Usage: python3 -I obex_push.py <bdaddr> <file>
-The Treo 650 only answers the OPP lookup once the desktop Bluetooth tray has connected it
-(BlueZ then caches its services): check `bluetoothctl info <bdaddr>` lists 00001105 first.
+obexd runs its own SDP lookup on every push and reports any connection failure (page timeout, SDP,
+RFCOMM) as "Unable to find service record" (BlueZ 5.88 obexd/client/bluetooth.c). On the Treo 650 that
+means: wake it (screen on) before pushing, and don't retry blindly, failed attempts have hard-locked it.
 Exit code 0 only when obexd reports the transfer "complete"."""
 import os
 import sys
