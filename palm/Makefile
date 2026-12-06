@@ -14,7 +14,8 @@ CC       = m68k-palmos-gcc
 # PalmOne (Treo) SDK: its headers include each other as <Common/System/...> and <68K/System/...> while the
 # directories are lowercase, so build/inc maps those names with symlinks.
 PALMONE  = /opt/palmdev/PalmOne/Incs
-CFLAGS   = -O2 -Wall -I$(BUILD)/inc -I$(PALMONE)/68k/system -I$(PALMONE)/common/system
+CFLAGS   = -O2 -Wall -I$(BUILD)/inc -I$(PALMONE)/68k/system -I$(PALMONE)/common/system \
+           -I$(PALMONE)/68k/libraries/toneslibrary -I$(PALMONE)/common/libraries/toneslibrary
 HOSTCC   = cc
 HOSTFLAGS = -std=c89 -pedantic -Wall -Wextra -Werror -Icore -Itest
 

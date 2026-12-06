@@ -3,6 +3,9 @@
 #include <PalmOS.h>
 #include <HsNavCommon.h> /* HsExt.h uses its types without including it */
 #include <HsExt.h>
+#include <TonesLibTypes.h> /* TonesLib.h needs it first, and the pre-OS 5 CharPtr type */
+typedef Char *CharPtr;
+#include <TonesLib.h>
 
 #include "app.h"
 #include "link.h"
@@ -396,6 +399,41 @@ static Boolean DisplayOn(void)
 	return on != 0;
 }
 
+static UInt16 gTones;              /* Tones Library refNum, 0 if not open */
+static Boolean gLedOn;             /* "new message" LED lit while the screen was off */
+
+/* The Treo's SMS tone with the user's SMS sound settings (TonesLib.h:183 and :109, TonesLibTypes.h:258-291),
+ * vibrating per the ring switch position (HsExtCommon.h:503). */
+static void PlayMessageTone(void)
+{
+	SoundPreference p;
+	UInt32 ring = hsAttrRingSwitchLoud;
+	Boolean loud;
+
+	if (!gTones) {
+		if (SysLibFind(tonesLibName, &gTones) && SysLibLoad(tonesLibType, tonesLibCreator, &gTones))
+			gTones = 0;
+		else if (TonesLibOpen(gTones))
+			gTones = 0;
+	}
+	if (!gTones || TonesLibGetSoundPrefs(gTones, soundPrefTypeSMS, &p) || !p.tonePrefs.smsSoundPrefs.msgAlert)
+		return;
+	HsAttrGet(hsAttrRingSwitch, 0, &ring);
+	loud = ring == hsAttrRingSwitchLoud;
+	TonesLibPlayTone(gTones, p.tonePrefs.smsSoundPrefs.messageTone, 1, loud ? p.soundOnVolume : toneVolumeOff,
+	                 (loud ? p.soundOnVibrate : p.soundOffVibrate) ? toneVibrateSMS : toneVibrateNone, false);
+}
+
+/* LED on as for a new SMS until the screen comes back (HsExt.h:572). */
+static void MessageLed(Boolean on)
+{
+	UInt16 state = on ? kIndicatorAlertSMS : kIndicatorAlertNone;
+
+	if (gTreo && on != gLedOn)
+		HsIndicatorState(kIndicatorCountForever, kIndicatorTypeLed, &state);
+	gLedOn = on;
+}
+
 static void ForgetAlert(UInt32 id)
 {
 	UInt16 card, i;
@@ -418,8 +456,14 @@ static void Alert(UInt32 id)
 
 	if (!on)
 		gAsleepCount++;
-	if (!alertAlwaysInsistent && on)
+	if (!alertAlwaysInsistent) {
+		/* screen off: the SMS tone and LED, the screen stays off; on screen: the list is enough */
+		if (!on && gTreo) {
+			PlayMessageTone();
+			MessageLed(true);
+		}
 		return;
+	}
 	if (alertAlwaysInsistent)
 		level = kAttnLevelInsistent;
 	for (i = 0; i < maxAlerts && gAlerts[i]; i++)
@@ -784,6 +828,8 @@ static void AppEventLoop(void)
 		}
 		WatchLink();
 		PumpLink();
+		if (gLedOn && DisplayOn())
+			MessageLed(false);
 		if (gAsleepShown != gAsleepCount && DisplayOn()) {
 			Char msg[48];
 			gAsleepShown = gAsleepCount;
@@ -845,6 +891,9 @@ UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 	AppEventLoop();
 	RemSleepNotify(false);
 	ForgetAllAlerts();
+	MessageLed(false);
+	if (gTones)
+		TonesLibClose(gTones);
 	LinkClose();
 	FrmCloseAllForms();
 	StoreClose();
