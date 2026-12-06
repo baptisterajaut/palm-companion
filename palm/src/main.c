@@ -431,9 +431,6 @@ static void PlayMessageTone(void)
 	if (err || !p.tonePrefs.smsSoundPrefs.msgAlert)
 		return;
 	vibrate = loud ? p.soundOnVibrate : p.soundOffVibrate;
-	/* REM sleep primes the auto-off timer to expire soon (HsCreators.h:479-483); its sleep request cut the tone
-	 * after half a second (0x0809 sndErrInterrupted). Hypothesis: a fresh timer lets the tone finish. */
-	EvtResetAutoOffTimer();
 	err = TonesLibPlayTone(gTones, p.tonePrefs.smsSoundPrefs.messageTone, 1, loud ? p.soundOnVolume : toneVolumeOff,
 	                       vibrate ? toneVibrateSMS : toneVibrateNone, true); /* blocking, as RingTone.c:227; non-blocking gave 0x9009 NotAllowed */
 	StrPrintF(gToneDiag + StrLen(gToneDiag), " t%x", err);
