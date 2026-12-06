@@ -1,0 +1,59 @@
+# Palm side of Palm Companion.
+#   make        -> build/companion.prc (prc-tools-remix + PilRC, SDK picked by palmdev-prep)
+#   make test   -> host unit tests on core/, plus a 68k compile check of core/
+#   make push TREO=<bdaddr>  -> install over Bluetooth OBEX push
+#   make clean
+
+APP      = companion
+NAME     = Palm Companion
+CREATOR  = PaPa
+
+CC       = m68k-palmos-gcc
+CFLAGS   = -O2 -Wall
+HOSTCC   = cc
+HOSTFLAGS = -std=c89 -pedantic -Wall -Wextra -Werror -Icore -Itest
+
+BUILD    = build
+SRCS     = $(wildcard src/*.c) $(wildcard core/*.c)
+OBJS     = $(patsubst %.c,$(BUILD)/%.o,$(SRCS))
+CORE     = $(wildcard core/*.c)
+TESTS    = $(wildcard test/*.c)
+
+all: $(BUILD)/$(APP).prc
+
+$(BUILD)/%.o: %.c $(wildcard src/*.h core/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Isrc -Icore -c $< -o $@
+
+$(BUILD)/$(APP): $(OBJS)
+	$(CC) $(CFLAGS) $^ -o $@
+
+# PilRC writes one .bin per resource; a stamp file tracks them as a group.
+$(BUILD)/res.stamp: src/$(APP).rcp src/resource.h
+	@mkdir -p $(BUILD)/res
+	rm -f $(BUILD)/res/*.bin
+	pilrc -q -I src src/$(APP).rcp $(BUILD)/res
+	touch $@
+
+$(BUILD)/$(APP).prc: $(BUILD)/$(APP) $(BUILD)/res.stamp
+	build-prc $@ "$(NAME)" $(CREATOR) $(BUILD)/$(APP) $(BUILD)/res/*.bin
+
+test: $(BUILD)/host-tests
+	./$(BUILD)/host-tests
+ifneq ($(CORE),)
+	$(CC) $(CFLAGS) -Icore -fsyntax-only $(CORE)
+endif
+
+$(BUILD)/host-tests: $(TESTS) $(CORE) $(wildcard test/*.h core/*.h)
+	@mkdir -p $(BUILD)
+	$(HOSTCC) $(HOSTFLAGS) $(TESTS) $(CORE) -o $@
+
+# Install on the device over Bluetooth OBEX push: make push TREO=<bdaddr>
+push: $(BUILD)/$(APP).prc
+	@test -n "$(TREO)" || { echo "usage: make push TREO=<bdaddr>"; exit 1; }
+	python3 -I tools/obex_push.py $(TREO) $<
+
+clean:
+	rm -rf $(BUILD)
+
+.PHONY: all test push clean

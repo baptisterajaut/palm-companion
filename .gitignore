@@ -1,0 +1,5 @@
+build/
+# Palm ROMs: copyrighted, supplied locally, never committed.
+roms/
+# Working plan from the design session: not a project artifact.
+PLAN.md

@@ -1,0 +1,22 @@
+#include "resource.h"
+
+// CBA: no icon (tAIB), the launcher shows its default one; draw a real icon before v1.
+APPLICATIONICONNAME ID 1000 "Palm Companion"
+VERSION ID 1 "0.1"
+
+/* 160x160 standard coordinates: Palm OS 5 high-density screens scale them. */
+FORM ID MainForm AT (0 0 160 160)
+USABLE
+BEGIN
+  TITLE "Palm Companion"
+  LABEL "Hello Treo" AUTOID AT (CENTER 40) FONT 2
+  BUTTON "Bluetooth ?" ID MainBtCheckBtn AT (CENTER 120 AUTO AUTO)
+END
+
+ALERT ID InfoAlert
+INFORMATION
+BEGIN
+  TITLE "Palm Companion"
+  MESSAGE "^1"
+  BUTTONS "OK"
+END
