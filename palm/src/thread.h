@@ -16,9 +16,20 @@ typedef struct {
 	UInt8 pad;
 } Thread;
 
+#define TAB_MAX 16 /* CBA: apps offered as tabs; older ones only show under "Tous" */
+
+/* An app tab: the app's name and its unread count. */
+typedef struct {
+	Char app[32];
+	UInt16 unread;
+} AppTab;
+
 UInt32 ThreadKey(const NotifView *v);
-/* Fills t with the threads, most recent first (the store is newest first). Returns how many. */
-UInt16 ThreadsBuild(DmOpenRef db, Thread *t, UInt16 max);
+/* Fills t with the threads of app (all apps if app is empty), most recent first (the store is newest first).
+ * Returns how many. */
+UInt16 ThreadsBuild(DmOpenRef db, const Char *app, Thread *t, UInt16 max);
+/* The apps in the history, most recent first, with their unread counts. Returns how many. */
+UInt16 ThreadApps(DmOpenRef db, AppTab *tabs, UInt16 max);
 /* Store indexes of the thread's notifications, newest first. Returns how many. */
 UInt16 ThreadMembers(DmOpenRef db, UInt32 key, UInt16 *idx, UInt16 max);
 

@@ -13,18 +13,38 @@
 #include "thread.h"
 
 #define unixToPalm 2082844800UL /* seconds from 1904-01-01 to 1970-01-01 */
-/* CBA: temporary, shows the last key's codes (status line, conversation title row) to find what the Treo's
- * 5-way sends. Off once the navigation is confirmed on the device. */
-#define debugKeys 1
+
+/* ---- UI preferences (prefUi), loaded at launch, saved at exit ---- */
+
+#define DRAFT_MAX 8 /* CBA: unsent replies kept, oldest dropped first */
+
+typedef struct {
+	UInt32 key;                 /* ThreadKey, 0 = free */
+	Char text[PC_REPLY_MAX + 1];
+	UInt8 pad;
+} Draft;
+
+typedef struct {
+	UInt8 navTabs;              /* left/right in the list: 0 = open/back (right opens), 1 = switch app tabs */
+	UInt8 pad;
+	Char tab[32];               /* app shown by the list, "" = all */
+	Draft drafts[DRAFT_MAX];    /* packed at the front, oldest first */
+} UiPrefs;
+
+static UiPrefs gUi;
 
 static Engine *gEng;            /* running (system-owned) or offline (ours) */
 static DmOpenRef gDb;           /* the history, open while the app runs; the engine writes through it */
 static UInt32 gSeenChanges;     /* gEng->changes last drawn */
 static Char gNote[48];          /* replaces the status line until the next tap or key */
-static Char gKeyDebug[48];
 static Boolean gAutoConnect;    /* restart the engine once the main form is on screen */
-static Thread gThreads[THREAD_MAX];
+static Thread gThreads[THREAD_MAX]; /* of the current tab */
 static UInt16 gThreadCount;
+static AppTab gTabs[TAB_MAX];
+static UInt16 gTabCount;
+static UInt16 gOtherUnread;     /* unread outside the current tab */
+static Coord gTriggerX;         /* left end of the tab trigger in the title row */
+static Boolean gStatusHidden;   /* main form: no status line, the list starts under the title */
 
 /* ---- conversation layout: one header line per message ("who<TAB>when"), then its wrapped body ---- */
 
@@ -32,6 +52,8 @@ static UInt16 gThreadCount;
 #define lineH 11      /* stdFont and boldFont line height */
 #define headGap 3     /* space above each message but the first */
 #define mineIndent 20 /* the user's own messages: right-aligned, narrower */
+#define replyBottom 144 /* the reply field grows upwards from here */
+#define replyMaxH 44    /* 4 lines */
 
 enum { LINE_HEAD = 0, LINE_BODY };
 
@@ -41,6 +63,9 @@ typedef struct {
 } MsgLine;
 
 static UInt32 gThreadKey;       /* thread shown by DetailForm */
+static UInt32 gOpenKey;         /* thread DetailForm was opened on: its draft is saved under it at close */
+static Boolean gNewBelow;       /* new messages arrived under the scrolled-up view */
+static Boolean gHadReply;       /* the thread took replies once (its notification is gone now) */
 static MemHandle gThreadText;   /* per message: "who<TAB>when", NUL, body, NUL */
 static MsgLine gLines[LINES_MAX];
 static UInt16 gLineCount, gTop;
@@ -103,23 +128,27 @@ static const Char *ThreadName(const NotifView *v)
 	return *v->conversation ? v->conversation : *v->sender ? v->sender : v->app;
 }
 
-/* Text at the right end of the title row, past the title tab (the app name, unread count, key debug). */
-static void DrawTitleRight(const Char *s)
+/* Text at the right end of the title row, past the title tab (the tab trigger, the app name, notes), with a
+ * small down triangle after it if arrow. Returns where the text starts. */
+static Coord DrawTitleRight(const Char *s, Boolean arrow)
 {
 	RectangleType r;
 	FormType *frm = FrmGetActiveForm();
 	const Char *title = FrmGetTitle(frm);
-	Coord tab, w;
+	Coord tab, w, right = arrow ? 152 : 159, i;
 
 	FntSetFont(boldFont);
 	tab = (title ? FntCharsWidth(title, StrLen(title)) : 0) + 12;
 	FntSetFont(stdFont);
 	w = FntCharsWidth(s, StrLen(s));
-	if (w > 160 - tab)
-		w = 160 - tab;
+	if (w > right - tab)
+		w = right - tab;
 	RctSetRectangle(&r, tab, 0, 160 - tab, 13);
 	WinEraseRectangle(&r, 0);
-	WinDrawTruncChars(s, StrLen(s), 160 - w - 1, 1, w);
+	WinDrawTruncChars(s, StrLen(s), right - w, 1, w);
+	for (i = 0; arrow && i < 3; i++)
+		WinDrawLine(154 + i, 5 + i, 158 - i, 5 + i);
+	return right - w;
 }
 
 /* ---- 5-way ----
@@ -188,25 +217,76 @@ static void StatusText(Char *s)
 		StrPrintF(s + StrLen(s), ", %u en attente", gEng->saved.count);
 }
 
+/* Nothing to say: connected, live, nothing waiting, no note. The list then takes the status line's room. */
+static Boolean StatusHidden(void)
+{
+	return !gNote[0] && gEng->running && gEng->link.state == LINK_OPEN &&
+	       gEng->session.state == PC_SESSION_LIVE && !gEng->saved.count;
+}
+
+/* Places the list and its scroll bar under the status line, or under the title when it is hidden. Returns true if
+ * that moved them. */
+static Boolean LayoutMain(FormType *frm, Boolean force)
+{
+	Boolean hide = StatusHidden();
+	RectangleType r;
+	Int16 rows = hide ? 13 : 12;
+
+	if (hide == gStatusHidden && !force)
+		return false;
+	gStatusHidden = hide;
+	/* the phone's name moves to the title while the status line is away */
+	FrmSetTitle(frm, hide && gEng->config.phoneName[0] ? gEng->config.phoneName : "Palm Companion");
+	RctSetRectangle(&r, 0, hide ? 15 : 28, 152, rows * lineH);
+	FrmSetObjectBounds(frm, FrmGetObjectIndex(frm, MainList), &r);
+	LstSetHeight(GetObject(frm, MainList), rows);
+	r.topLeft.x = 153;
+	r.extent.x = 7;
+	FrmSetObjectBounds(frm, FrmGetObjectIndex(frm, MainScroll), &r);
+	return true;
+}
+
+static void UpdateListScroll(FormType *frm)
+{
+	ListType *lst = GetObject(frm, MainList);
+	Int16 vis = LstGetVisibleItems(lst), max = (Int16)gThreadCount > vis ? (Int16)gThreadCount - vis : 0;
+
+	SclSetScrollBar(GetObject(frm, MainScroll), LstGetTopItem(lst), 0, max, vis > 1 ? vis - 1 : 1);
+}
+
+/* Title row: the tab trigger, "Tous (3)" or "WhatsApp (1) +2" (unread elsewhere). Status line under it, unless
+ * hidden (the list moves when that flips). */
 static void DrawStatus(void)
 {
+	FormType *frm = FrmGetActiveForm();
 	RectangleType r;
 	Char s[80];
 	UInt16 i, unread = 0;
 
 	if (FrmGetActiveFormID() != MainForm)
 		return;
-	StatusText(s);
-	RctSetRectangle(&r, 0, 15, 160, 12);
-	WinEraseRectangle(&r, 0);
-	FntSetFont(stdFont);
-	WinDrawTruncChars(s, StrLen(s), 2, 15, 156);
+	if (LayoutMain(frm, false)) {
+		RctSetRectangle(&r, 0, 15, 160, 145);
+		WinEraseRectangle(&r, 0);
+		LstDrawList(GetObject(frm, MainList));
+		UpdateListScroll(frm);
+		SclDrawScrollBar(GetObject(frm, MainScroll));
+	}
+	if (!gStatusHidden) {
+		StatusText(s);
+		RctSetRectangle(&r, 0, 15, 160, 12);
+		WinEraseRectangle(&r, 0);
+		FntSetFont(stdFont);
+		WinDrawTruncChars(s, StrLen(s), 2, 15, 156);
+	}
 	for (i = 0; i < gThreadCount; i++)
 		unread += gThreads[i].unread;
-	s[0] = 0;
+	StrCopy(s, gUi.tab[0] ? gUi.tab : "Tous");
 	if (unread)
-		StrPrintF(s, "%u non lu%s", unread, unread > 1 ? "s" : "");
-	DrawTitleRight(s);
+		StrPrintF(s + StrLen(s), " (%u)", unread);
+	if (gOtherUnread)
+		StrPrintF(s + StrLen(s), " +%u", gOtherUnread);
+	gTriggerX = DrawTitleRight(s, true);
 }
 
 static void Note(const Char *s)
@@ -254,12 +334,17 @@ static void DrawRow(Int16 item, RectangleType *b, Char **unused)
 	MemHandleUnlock(h);
 }
 
-static void UpdateListScroll(FormType *frm)
+/* Rebuilds the threads of the current tab and the tabs' unread counts. */
+static void BuildThreads(void)
 {
-	ListType *lst = GetObject(frm, MainList);
-	Int16 vis = LstGetVisibleItems(lst), max = (Int16)gThreadCount > vis ? (Int16)gThreadCount - vis : 0;
+	UInt16 i;
 
-	SclSetScrollBar(GetObject(frm, MainScroll), LstGetTopItem(lst), 0, max, vis > 1 ? vis - 1 : 1);
+	gThreadCount = ThreadsBuild(gDb, gUi.tab, gThreads, THREAD_MAX);
+	gTabCount = ThreadApps(gDb, gTabs, TAB_MAX); /* CBA: a second scan of the history */
+	gOtherUnread = 0;
+	for (i = 0; gUi.tab[0] && i < gTabCount; i++)
+		if (StrCompare(gTabs[i].app, gUi.tab) != 0)
+			gOtherUnread += gTabs[i].unread;
 }
 
 /* Rebuilds the threads; keeps the selected thread selected. */
@@ -276,7 +361,7 @@ static void RefreshList(Boolean draw)
 	sel = LstGetSelection(lst);
 	if (sel != noListSelection && sel < (Int16)gThreadCount)
 		key = gThreads[sel].key;
-	gThreadCount = ThreadsBuild(gDb, gThreads, THREAD_MAX);
+	BuildThreads();
 	LstSetListChoices(lst, NULL, (Int16)gThreadCount);
 	sel = noListSelection;
 	for (i = 0; key && i < (Int16)gThreadCount; i++)
@@ -309,6 +394,86 @@ static void MoveSelection(FormType *frm, Int16 delta)
 	LstMakeItemVisible(lst, sel);
 	LstDrawList(lst);
 	UpdateListScroll(frm);
+}
+
+/* ---- app tabs: "Tous" then the apps in the history, most recent first ---- */
+
+static Char gTabLabels[TAB_MAX + 1][40];
+static Char *gTabChoices[TAB_MAX + 1];
+
+/* Index of the current tab: 0 = Tous, i + 1 = gTabs[i]. An app gone from the history counts as Tous. */
+static Int16 CurrentTab(void)
+{
+	UInt16 i;
+
+	for (i = 0; gUi.tab[0] && i < gTabCount; i++)
+		if (StrCompare(gTabs[i].app, gUi.tab) == 0)
+			return (Int16)i + 1;
+	return 0;
+}
+
+static void SetTab(FormType *frm, Int16 tab)
+{
+	ListType *lst = GetObject(frm, MainList);
+
+	if (tab > 0)
+		Copy(gUi.tab, gTabs[tab - 1].app, sizeof(gUi.tab));
+	else
+		gUi.tab[0] = 0;
+	RefreshList(false);
+	if (LstGetSelection(lst) == noListSelection && gThreadCount)
+		LstSetSelection(lst, 0);
+	LstSetTopItem(lst, 0);
+	if (LstGetSelection(lst) != noListSelection)
+		LstMakeItemVisible(lst, LstGetSelection(lst));
+	LstDrawList(lst);
+	UpdateListScroll(frm);
+	DrawStatus();
+}
+
+/* navTabs: left/right go to the previous/next tab, wrapping. */
+static void CycleTab(FormType *frm, Int16 delta)
+{
+	Int16 n = (Int16)gTabCount + 1;
+
+	SetTab(frm, (CurrentTab() + delta + n) % n);
+}
+
+/* The tab list, popped up from the title row's trigger. */
+static void PickTab(FormType *frm)
+{
+	ListType *lst = GetObject(frm, MainTabList);
+	RectangleType r;
+	UInt16 i, total = 0, n = gTabCount + 1;
+	Coord w, maxW = 0;
+	Int16 sel;
+
+	for (i = 0; i < gTabCount; i++)
+		total += gTabs[i].unread;
+	FntSetFont(stdFont);
+	for (i = 0; i < n; i++) {
+		StrCopy(gTabLabels[i], i ? "" : "Tous");
+		if (i)
+			Cat(gTabLabels[i], gTabs[i - 1].app, 28);
+		if (i ? gTabs[i - 1].unread : total)
+			StrPrintF(gTabLabels[i] + StrLen(gTabLabels[i]), " (%u)", i ? gTabs[i - 1].unread : total);
+		gTabChoices[i] = gTabLabels[i];
+		w = FntCharsWidth(gTabLabels[i], StrLen(gTabLabels[i]));
+		if (w > maxW)
+			maxW = w;
+	}
+	maxW += 8;
+	if (maxW > 158)
+		maxW = 158;
+	RctSetRectangle(&r, 159 - maxW, 1, maxW, lineH);
+	FrmSetObjectBounds(frm, FrmGetObjectIndex(frm, MainTabList), &r);
+	LstSetListChoices(lst, gTabChoices, (Int16)n);
+	LstSetHeight(lst, n > 13 ? 13 : (Int16)n);
+	LstSetSelection(lst, CurrentTab());
+	LstMakeItemVisible(lst, CurrentTab());
+	sel = LstPopupList(lst);
+	if (sel != noListSelection)
+		SetTab(frm, sel);
 }
 
 /* ---- phone and engine ---- */
@@ -438,6 +603,7 @@ static void BuildThread(FormType *frm)
 	MsgBounds(frm, &r);
 	n = ThreadMembers(gDb, gThreadKey, idx, THREAD_MSG_MAX);
 	gReplyId = 0;
+	gHadReply = false;
 	gLineCount = 0;
 	for (i = 0; i < n; i++) {
 		h = StoreLock(gDb, idx[i], &v);
@@ -447,6 +613,8 @@ static void BuildThread(FormType *frm)
 			Copy(gHeadName, ThreadName(&v), sizeof(gHeadName));
 			Copy(gHeadApp, v.app, sizeof(gHeadApp));
 		}
+		if ((v.hdr->flags & NF_REPLY) && !(v.hdr->flags & NF_MINE))
+			gHadReply = true;
 		if (!gReplyId && (v.hdr->flags & NF_REPLY) && (v.hdr->flags & NF_ACTIVE) && !(v.hdr->flags & NF_MINE)) {
 			gReplyId = v.hdr->id;
 			Copy(gReplyApp, v.app, sizeof(gReplyApp));
@@ -564,7 +732,27 @@ static Boolean MsgsGadget(struct FormGadgetTypeInCallback *g, UInt16 cmd, void *
 
 static void DrawDetailTitle(void)
 {
-	DrawTitleRight(debugKeys && gKeyDebug[0] ? gKeyDebug : gHeadApp);
+	DrawTitleRight(gNewBelow ? "nouveau" : gHeadApp, false);
+}
+
+/* Where the reply field would be, why there is none. */
+static void DrawNoReply(void)
+{
+	const Char *s = gHadReply ? "R\xe9ponse impossible : effac\xe9\x65" : "Pas de r\xe9ponse rapide";
+
+	if (gReplyId)
+		return;
+	FntSetFont(stdFont);
+	WinDrawTruncChars(s, StrLen(s), 2, replyBottom - lineH, 156);
+}
+
+/* The view reached the newest message: "nouveau" goes. */
+static void CheckNewSeen(FormType *frm)
+{
+	if (gNewBelow && gTop >= MaxTop(frm)) {
+		gNewBelow = false;
+		DrawDetailTitle();
+	}
 }
 
 static void ScrollMsgs(FormType *frm, Int16 delta)
@@ -579,10 +767,8 @@ static void ScrollMsgs(FormType *frm, Int16 delta)
 		return;
 	gTop = (UInt16)top;
 	DrawMsgs(frm);
+	CheckNewSeen(frm);
 }
-
-#define replyBottom 144 /* the reply field grows upwards from here */
-#define replyMaxH 44    /* 4 lines */
 
 /* Sets the reply field's height (one line minimum) and gives the rest to the messages. */
 static void LayoutReply(FormType *frm, Int16 h, Boolean draw)
@@ -619,13 +805,23 @@ static void LayoutReply(FormType *frm, Int16 h, Boolean draw)
 		FldDrawField(fld);
 }
 
-/* (Re)builds the conversation from the store, scrolled to the newest message. */
-static void ShowThreadText(FormType *frm, Boolean draw)
+/* (Re)builds the conversation from the store, scrolled to the newest message. keep: new data while the view is
+ * open; if the user scrolled up, the view stays and the title says "nouveau" (messages only add at the end). */
+static void ShowThreadText(FormType *frm, Boolean draw, Boolean keep)
 {
 	UInt16 field = FrmGetObjectIndex(frm, DetailReply), btn = FrmGetObjectIndex(frm, DetailReplyBtn);
+	UInt16 oldCount = gLineCount, max;
+	Boolean atEnd = !keep || gTop >= MaxTop(frm), hadReply = gReplyId != 0;
+	RectangleType r;
 
 	BuildThread(frm);
-	gTop = MaxTop(frm);
+	max = MaxTop(frm);
+	if (atEnd || gTop > max)
+		gTop = max;
+	else if (gLineCount > oldCount)
+		gNewBelow = true;
+	if (!keep)
+		gNewBelow = false;
 	if (gReplyId) {
 		FrmShowObject(frm, field);
 		FrmShowObject(frm, btn);
@@ -634,25 +830,79 @@ static void ShowThreadText(FormType *frm, Boolean draw)
 		FrmHideObject(frm, btn);
 	}
 	if (draw) {
+		if (!hadReply && gReplyId) { /* the field is back over the no-reply message */
+			RctSetRectangle(&r, 0, replyBottom - lineH, 160, lineH);
+			WinEraseRectangle(&r, 0);
+			FldDrawField(GetObject(frm, DetailReply));
+		}
 		DrawMsgs(frm);
+		DrawNoReply();
 		DrawDetailTitle();
 	}
 }
 
-static void ActionDone(Boolean queued, const Char *sent, const Char *waiting)
+/* The note after an action queued for the phone; on the main form, it shows now. */
+static Boolean ActionDone(Boolean queued, const Char *sent, const Char *waiting)
 {
-	Char msg[48];
-
 	if (!queued) {
 		FrmCustomAlert(InfoAlert, "Trop d'actions en attente du t\xe9l\xe9phone. Connectez-vous d'abord.", "", "");
-		return;
+		return false;
 	}
 	if (gEng->session.state == PC_SESSION_LIVE)
-		StrCopy(msg, sent);
+		StrCopy(gNote, sent);
 	else
-		StrPrintF(msg, "%s (%u en attente)", waiting, gEng->saved.count);
-	StrCopy(gNote, msg);
-	FrmGotoForm(MainForm);
+		StrPrintF(gNote, "%s (%u en attente)", waiting, gEng->saved.count);
+	DrawStatus();
+	return true;
+}
+
+/* ---- reply drafts: kept per thread when the conversation closes, packed at the front, oldest first ---- */
+
+static UInt16 FindDraft(UInt32 key)
+{
+	UInt16 i;
+
+	for (i = 0; i < DRAFT_MAX && gUi.drafts[i].key; i++)
+		if (gUi.drafts[i].key == key)
+			return i;
+	return DRAFT_MAX;
+}
+
+static void DropDraft(UInt16 i)
+{
+	MemMove(&gUi.drafts[i], &gUi.drafts[i + 1], (Int32)(DRAFT_MAX - 1 - i) * sizeof(Draft));
+	MemSet(&gUi.drafts[DRAFT_MAX - 1], sizeof(Draft), 0);
+}
+
+/* Keeps text as the thread's draft (the newest one), or drops the draft if text is empty. */
+static void SetDraft(UInt32 key, const Char *text)
+{
+	UInt16 i = FindDraft(key);
+
+	if (i < DRAFT_MAX)
+		DropDraft(i);
+	if (!text || !*text)
+		return;
+	if (gUi.drafts[DRAFT_MAX - 1].key)
+		DropDraft(0);
+	for (i = 0; gUi.drafts[i].key; i++) /* the first free slot: the last one is free now */
+		;
+	gUi.drafts[i].key = key;
+	Copy(gUi.drafts[i].text, text, sizeof(gUi.drafts[i].text));
+}
+
+/* Puts the thread's draft back in the reply field, before the form is drawn. */
+static void RestoreDraft(FormType *frm)
+{
+	FieldType *fld = GetObject(frm, DetailReply);
+	UInt16 i = FindDraft(gThreadKey);
+	RectangleType f;
+
+	if (!gReplyId || i == DRAFT_MAX)
+		return;
+	FldInsert(fld, gUi.drafts[i].text, StrLen(gUi.drafts[i].text));
+	FldGetBounds(fld, &f);
+	LayoutReply(frm, (Int16)(FldCalcFieldHeight(gUi.drafts[i].text, (UInt16)f.extent.x) * lineH), false);
 }
 
 /* Sends the reply and keeps a copy in the conversation; the conversation stays open. */
@@ -670,15 +920,18 @@ static void Reply(FormType *frm)
 	StoreAddEcho(gDb, gReplyApp, gReplyConv, gReplySender, NowUnix(), text);
 	FldDelete(fld, 0, FldGetTextLength(fld));
 	LayoutReply(frm, lineH, false);
-	ShowThreadText(frm, false);
+	ShowThreadText(frm, false, false);
 	FrmDrawForm(frm);
+	DrawNoReply();
 	DrawDetailTitle();
 	if (gEng->session.state != PC_SESSION_LIVE)
-		DrawTitleRight("en attente");
+		DrawTitleRight("en attente", false);
 }
 
+/* ---- thread actions ---- */
+
 /* Dismisses, on the phone, every notification of the thread still there. */
-static void DismissThread(void)
+static Boolean DismissThread(UInt32 key)
 {
 	UInt16 idx[THREAD_MSG_MAX], n, i;
 	NotifView v;
@@ -686,7 +939,7 @@ static void DismissThread(void)
 	UInt32 id;
 	Boolean active, queued = true;
 
-	n = ThreadMembers(gDb, gThreadKey, idx, THREAD_MSG_MAX);
+	n = ThreadMembers(gDb, key, idx, THREAD_MSG_MAX);
 	for (i = 0; i < n && queued; i++) {
 		h = StoreLock(gDb, idx[i], &v);
 		if (!h)
@@ -700,7 +953,59 @@ static void DismissThread(void)
 		if (queued)
 			StoreSetFlagAt(gDb, idx[i], NF_ACTIVE, false);
 	}
-	ActionDone(queued, "Effac\xe9 sur le t\xe9l\xe9phone", "Effacement gard\xe9");
+	return ActionDone(queued, "Effac\xe9 sur le t\xe9l\xe9phone", "Effacement gard\xe9");
+}
+
+/* Marks the thread's newest message from the phone unread. Only one still on the phone counts as unread. */
+static Boolean MarkUnread(UInt32 key)
+{
+	UInt16 idx[THREAD_MSG_MAX], n, i;
+	NotifView v;
+	MemHandle h;
+	Boolean found = false;
+
+	n = ThreadMembers(gDb, key, idx, THREAD_MSG_MAX);
+	for (i = 0; i < n && !found; i++) {
+		h = StoreLock(gDb, idx[i], &v);
+		if (!h)
+			continue;
+		found = (v.hdr->flags & NF_ACTIVE) && !(v.hdr->flags & NF_MINE);
+		MemHandleUnlock(h);
+		if (found)
+			StoreSetFlagAt(gDb, idx[i], NF_READ, false);
+	}
+	return found;
+}
+
+/* Marks everything in the current tab read. */
+static void MarkAllRead(void)
+{
+	UInt16 i, count = StoreCount(gDb);
+	NotifView v;
+	MemHandle h;
+	Boolean mark;
+
+	for (i = 0; i < count; i++) {
+		h = StoreLock(gDb, i, &v);
+		if (!h)
+			continue;
+		mark = !(v.hdr->flags & NF_READ) && (!gUi.tab[0] || StrCompare(gUi.tab, v.app) == 0);
+		MemHandleUnlock(h);
+		if (mark)
+			StoreSetFlagAt(gDb, i, NF_READ, true);
+	}
+}
+
+/* The most recent thread of the current tab with something unread, but skip; 0 if none. */
+static UInt32 NextUnread(UInt32 skip)
+{
+	UInt16 i;
+
+	BuildThreads();
+	for (i = 0; i < gThreadCount; i++)
+		if (gThreads[i].unread && gThreads[i].key != skip)
+			return gThreads[i].key;
+	return 0;
 }
 
 static void ShowThread(UInt32 key)
@@ -730,6 +1035,40 @@ static Boolean ReplyEmpty(FormType *frm)
 	return !gReplyId || !text || !*text;
 }
 
+/* Shows gThreadKey's conversation in the open form, with its draft. */
+static void OpenThread(FormType *frm)
+{
+	FieldType *fld = GetObject(frm, DetailReply);
+
+	gOpenKey = gThreadKey;
+	FldDelete(fld, 0, FldGetTextLength(fld));
+	LayoutReply(frm, lineH, false);
+	ShowThreadText(frm, false, false);
+	RestoreDraft(frm);
+	FrmCopyTitle(frm, gHeadName);
+	FrmDrawForm(frm);
+	DrawNoReply();
+	DrawDetailTitle();
+	if (gReplyId)
+		FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
+}
+
+/* Right with nothing typed: the next unread conversation of the tab, in place (its draft kept). */
+static void NextUnreadHere(FormType *frm)
+{
+	UInt32 key = NextUnread(gThreadKey);
+
+	if (!key) {
+		DrawTitleRight("rien de non lu", false);
+		return;
+	}
+	SetDraft(gOpenKey, FldGetTextPtr(GetObject(frm, DetailReply)));
+	gThreadKey = key;
+	FrmSetFocus(frm, noFocus);
+	WinEraseWindow();
+	OpenThread(frm);
+}
+
 static Boolean DetailHandleEvent(EventType *e)
 {
 	FormType *frm = FrmGetActiveForm();
@@ -738,18 +1077,15 @@ static Boolean DetailHandleEvent(EventType *e)
 	switch (e->eType) {
 	case frmOpenEvent:
 		FrmSetGadgetHandler(frm, FrmGetObjectIndex(frm, DetailMsgs), MsgsGadget);
-		ShowThreadText(frm, false);
-		FrmCopyTitle(frm, gHeadName);
-		FrmDrawForm(frm);
-		DrawDetailTitle();
-		if (gReplyId)
-			FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
+		OpenThread(frm);
 		return true;
 	case frmUpdateEvent:
 		FrmDrawForm(frm);
+		DrawNoReply();
 		DrawDetailTitle();
 		return true;
 	case frmCloseEvent:
+		SetDraft(gOpenKey, FldGetTextPtr(GetObject(frm, DetailReply)));
 		if (gThreadText)
 			MemHandleFree(gThreadText);
 		gThreadText = NULL;
@@ -757,6 +1093,7 @@ static Boolean DetailHandleEvent(EventType *e)
 	case sclRepeatEvent:
 		gTop = (UInt16)e->data.sclRepeat.newValue;
 		DrawMsgs(frm);
+		CheckNewSeen(frm);
 		return false;
 	case fldHeightChangedEvent:
 		fld = e->data.fldHeightChanged.pField;
@@ -764,8 +1101,8 @@ static Boolean DetailHandleEvent(EventType *e)
 		FldSetInsPtPosition(fld, e->data.fldHeightChanged.currentPos);
 		return true;
 	case keyDownEvent:
-		/* up/down scroll the messages; left goes back unless a reply is being typed (it moves the cursor
-		 * then); center sends the reply */
+		/* up/down scroll the messages; left goes back and right to the next unread conversation unless a reply
+		 * is being typed (they move the cursor then); center sends the reply */
 		if (KeyUp(e)) {
 			ScrollMsgs(frm, -3);
 			return true;
@@ -776,6 +1113,10 @@ static Boolean DetailHandleEvent(EventType *e)
 		}
 		if (KeyLeft(e) && ReplyEmpty(frm)) {
 			FrmGotoForm(MainForm);
+			return true;
+		}
+		if (KeyRight(e) && ReplyEmpty(frm)) {
+			NextUnreadHere(frm);
 			return true;
 		}
 		if (KeyCenter(e)) {
@@ -795,7 +1136,8 @@ static Boolean DetailHandleEvent(EventType *e)
 		break;
 	case menuEvent:
 		if (e->data.menu.itemID == MenuDismiss) {
-			DismissThread();
+			if (DismissThread(gThreadKey))
+				FrmGotoForm(MainForm);
 			return true;
 		}
 		break;
@@ -807,6 +1149,17 @@ static Boolean DetailHandleEvent(EventType *e)
 
 /* ---- main form events ---- */
 
+/* The selected thread, 0 if none (a note says so). */
+static UInt32 SelectedKey(FormType *frm)
+{
+	Int16 sel = LstGetSelection(GetObject(frm, MainList));
+
+	if (sel != noListSelection && sel < (Int16)gThreadCount)
+		return gThreads[sel].key;
+	Note("Aucun fil choisi");
+	return 0;
+}
+
 static void OpenSelected(FormType *frm)
 {
 	Int16 sel = LstGetSelection(GetObject(frm, MainList));
@@ -815,14 +1168,47 @@ static void OpenSelected(FormType *frm)
 		ShowThread(gThreads[sel].key);
 }
 
+static void OpenNextUnread(void)
+{
+	UInt32 key = NextUnread(0);
+
+	if (key)
+		ShowThread(key);
+	else
+		Note("Rien de non lu");
+}
+
+/* After a change to the history made here (the engine's changes redraw by themselves). */
+static void Redraw(void)
+{
+	RefreshList(true);
+	DrawStatus();
+}
+
+static void Prefs(void)
+{
+	FormType *frm, *prev = FrmGetActiveForm();
+
+	frm = FrmInitForm(PrefsForm);
+	FrmSetActiveForm(frm);
+	FrmSetControlGroupSelection(frm, 1, gUi.navTabs ? PrefNavTabs : PrefNavConv);
+	if (FrmDoDialog(frm) == PrefsOkBtn)
+		gUi.navTabs = FrmGetControlValue(frm, FrmGetObjectIndex(frm, PrefNavTabs)) != 0;
+	FrmDeleteForm(frm);
+	FrmSetActiveForm(prev);
+}
+
 static Boolean MainHandleEvent(EventType *e)
 {
 	FormType *frm = FrmGetActiveForm();
 	ListType *lst;
+	UInt32 key;
+	WChar c;
 
 	switch (e->eType) {
 	case frmOpenEvent:
 		LstSetDrawFunction(GetObject(frm, MainList), DrawRow);
+		LayoutMain(frm, true);
 		RefreshList(false);
 		FrmDrawForm(frm);
 		DrawStatus();
@@ -831,6 +1217,12 @@ static Boolean MainHandleEvent(EventType *e)
 		FrmDrawForm(frm);
 		DrawStatus();
 		return true;
+	case penDownEvent:
+		if (e->screenY < 14 && e->screenX >= gTriggerX) { /* the tab trigger */
+			PickTab(frm);
+			return true;
+		}
+		break;
 	case lstSelectEvent:
 		OpenSelected(frm);
 		return true;
@@ -840,8 +1232,14 @@ static Boolean MainHandleEvent(EventType *e)
 		LstDrawList(lst);
 		return false;
 	case keyDownEvent:
-		if (KeyCenter(e) || KeyRight(e)) { /* right opens, as left goes back */
+		/* left/right: open and back (right opens here, left comes back from the conversation), or switch tabs */
+		c = e->data.keyDown.chr;
+		if (KeyCenter(e) || (KeyRight(e) && !gUi.navTabs)) {
 			OpenSelected(frm);
+			return true;
+		}
+		if ((KeyLeft(e) || KeyRight(e)) && gUi.navTabs) {
+			CycleTab(frm, KeyLeft(e) ? -1 : 1);
 			return true;
 		}
 		if (KeyUp(e)) {
@@ -852,9 +1250,40 @@ static Boolean MainHandleEvent(EventType *e)
 			MoveSelection(frm, 1);
 			return true;
 		}
+		if (c == chrSpace) {
+			OpenNextUnread();
+			return true;
+		}
+		if (c == chrBackspace) {
+			if ((key = SelectedKey(frm)) != 0 && DismissThread(key))
+				Redraw();
+			return true;
+		}
 		break;
 	case menuEvent:
 		switch (e->data.menu.itemID) {
+		case MenuTabs:
+			PickTab(frm);
+			return true;
+		case MenuNextUnread:
+			OpenNextUnread();
+			return true;
+		case MenuUnread:
+			if ((key = SelectedKey(frm)) == 0)
+				return true;
+			if (MarkUnread(key))
+				Redraw();
+			else
+				Note("D\xe9j\xe0 effac\xe9 du t\xe9l\xe9phone");
+			return true;
+		case MenuAllRead:
+			MarkAllRead();
+			Redraw();
+			return true;
+		case MenuDismissList:
+			if ((key = SelectedKey(frm)) != 0 && DismissThread(key))
+				Redraw();
+			return true;
 		case MenuConnect:
 			if (!gEng->running)
 				Connect();
@@ -869,11 +1298,15 @@ static Boolean MainHandleEvent(EventType *e)
 				Connect();
 			FrmUpdateForm(MainForm, frmRedrawUpdateCode);
 			return true;
+		case MenuPrefs:
+			Prefs();
+			return true;
 		case MenuClear:
 			if (FrmAlert(ClearAlert) == 1) {
 				StoreClear(gDb);
-				RefreshList(true);
-				DrawStatus();
+				gUi.tab[0] = 0;
+				MemSet(gUi.drafts, sizeof(gUi.drafts), 0);
+				Redraw();
 			}
 			return true;
 		}
@@ -909,22 +1342,11 @@ static Boolean IsNavKey(const EventType *e)
 	       (c >= vchrRockerUp && c <= vchrRockerCenter);
 }
 
-static void ShowKey(const EventType *e, Char who)
-{
-	if (!debugKeys)
-		return;
-	StrPrintF(gKeyDebug, "%c %x %x %x", who, e->data.keyDown.chr, e->data.keyDown.keyCode, e->data.keyDown.modifiers);
-	if (FrmGetActiveFormID() == MainForm)
-		Note(gKeyDebug);
-	else if (FrmGetActiveFormID() == DetailForm)
-		DrawDetailTitle();
-}
-
 static void AppEventLoop(void)
 {
 	EventType e;
 	UInt16 err;
-	Boolean more, nav;
+	Boolean more;
 
 	do {
 		/* The engine's callbacks run inside EvtGetEvent/SysHandleEvent and wake it (EvtWakeup) when something
@@ -935,19 +1357,12 @@ static void AppEventLoop(void)
 			gNote[0] = 0;
 			DrawStatus();
 		}
-		nav = e.eType == keyDownEvent && IsNavKey(&e);
-		if (nav) {
-			if (MenuHandleEvent(NULL, &e, &err)) /* an open menu takes the 5-way first */
-				ShowKey(&e, 'M');
-			else if (FrmDispatchEvent(&e))
-				ShowKey(&e, 'F');
-			else
-				ShowKey(&e, SysHandleEvent(&e) ? 'S' : '-');
-		} else {
-			if (e.eType == keyDownEvent && e.data.keyDown.chr >= 0x100)
-				ShowKey(&e, 'v'); /* other virtual keys: see what else the Treo sends */
-			if (!SysHandleEvent(&e) && !MenuHandleEvent(NULL, &e, &err) && !AppHandleEvent(&e))
-				FrmDispatchEvent(&e);
+		if (e.eType == keyDownEvent && IsNavKey(&e)) {
+			/* an open menu takes the 5-way first */
+			if (!MenuHandleEvent(NULL, &e, &err) && !FrmDispatchEvent(&e))
+				SysHandleEvent(&e);
+		} else if (!SysHandleEvent(&e) && !MenuHandleEvent(NULL, &e, &err) && !AppHandleEvent(&e)) {
+			FrmDispatchEvent(&e);
 		}
 		if (gAutoConnect && FrmGetActiveFormID() == MainForm && e.eType == nilEvent) {
 			gAutoConnect = false;
@@ -961,7 +1376,7 @@ static void AppEventLoop(void)
 				RefreshList(true);
 				DrawStatus();
 			} else if (FrmGetActiveFormID() == DetailForm) {
-				ShowThreadText(FrmGetActiveForm(), true);
+				ShowThreadText(FrmGetActiveForm(), true, true);
 			}
 		}
 	} while (e.eType != appStopEvent);
@@ -969,6 +1384,8 @@ static void AppEventLoop(void)
 
 UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 {
+	UInt16 size;
+
 	(void)cmdPBP;
 	(void)launchFlags;
 	if (cmd == sysAppLaunchCmdSystemReset) {
@@ -985,6 +1402,9 @@ UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 			DmCloseDatabase(gDb);
 		return 0;
 	}
+	size = sizeof(gUi);
+	if (PrefGetAppPreferences(appCreator, prefUi, &gUi, &size, true) != prefVersion || size != sizeof(gUi))
+		MemSet(&gUi, sizeof(gUi), 0);
 	gEng->uiDb = gDb;
 	gSeenChanges = gEng->changes;
 	EngineSeen(gEng);
@@ -995,7 +1415,8 @@ UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 		gEng->openId = 0;
 	}
 	AppEventLoop();
-	FrmCloseAllForms();
+	FrmCloseAllForms(); /* the open conversation's draft goes into gUi */
+	PrefSetAppPreferences(appCreator, prefUi, prefVersion, &gUi, sizeof(gUi), true);
 	gEng->uiDb = NULL;
 	EngineFree(gEng); /* only if offline: a running engine stays */
 	DmCloseDatabase(gDb);

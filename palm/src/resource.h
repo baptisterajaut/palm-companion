@@ -10,6 +10,13 @@
 #define MenuDisconnect   1011
 #define MenuPhone        1012
 #define MenuClear        1013
+#define MenuPrefs        1014
+#define MenuTabs         1020
+#define MenuNextUnread   1021
+#define MenuUnread       1022
+#define MenuAllRead      1023
+#define MenuDismissList  1024
+#define MainTabList      1003
 
 #define DetailForm       1100 /* one conversation thread */
 #define DetailMsgs       1101 /* gadget: the messages, drawn by the app */
@@ -24,6 +31,12 @@
 #define PhoneList        1201
 #define PhoneOkBtn       1202
 #define PhoneCancelBtn   1203
+
+#define PrefsForm        1300
+#define PrefNavConv      1301
+#define PrefNavTabs      1302
+#define PrefsOkBtn       1303
+#define PrefsCancelBtn   1304
 
 #define InfoAlert        2000
 #define ClearAlert       2002 /* 0 = Annuler (the focused one: a 5-way press does not wipe), 1 = Effacer */

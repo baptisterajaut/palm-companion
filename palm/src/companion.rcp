@@ -25,18 +25,43 @@ BEGIN
   TITLE "Palm Companion"
   LIST "" ID MainList AT (0 28 152 132) VISIBLEITEMS 12 USABLE
   SCROLLBAR ID MainScroll AT (153 28 7 132) VALUE 0 MIN 0 MAX 0 PAGESIZE 0
+  /* the app tabs, popped up from the title row (bounds and items set at run time) */
+  LIST "" ID MainTabList AT (80 1 80 11) VISIBLEITEMS 1 NONUSABLE
 END
 
 MENU ID MainMenu
 BEGIN
+  PULLDOWN "Fil"
+  BEGIN
+    MENUITEM "Onglets..." ID MenuTabs "O"
+    MENUITEM "Non lu suivant" ID MenuNextUnread "N"
+    MENUITEM "Marquer non lu" ID MenuUnread "U"
+    MENUITEM "Tout marquer lu" ID MenuAllRead "L"
+    MENUITEM "Effacer sur le téléphone" ID MenuDismissList "E"
+  END
   PULLDOWN "Options"
   BEGIN
     MENUITEM "Connecter" ID MenuConnect "C"
     MENUITEM "Déconnecter" ID MenuDisconnect "D"
     MENUITEM "Téléphone..." ID MenuPhone "T"
+    MENUITEM "Préférences..." ID MenuPrefs "R"
     MENUITEM SEPARATOR
     MENUITEM "Vider l'historique" ID MenuClear
   END
+END
+
+FORM ID PrefsForm AT (2 60 156 98)
+MODAL
+BEGIN
+  TITLE "Préférences"
+  LABEL "Gauche/droite dans la liste :" AUTOID AT (4 16)
+  PUSHBUTTON "Conversations" ID PrefNavConv AT (4 30 72 12) GROUP 1
+  PUSHBUTTON "Onglets" ID PrefNavTabs AT (PREVRIGHT+1 30 72 12) GROUP 1
+  LABEL "Conversations : droite ouvre," AUTOID AT (4 46)
+  LABEL "gauche revient. Onglets : change" AUTOID AT (4 57)
+  LABEL "d'appli (centre ouvre)." AUTOID AT (4 68)
+  BUTTON "OK" ID PrefsOkBtn AT (4 82 40 12)
+  BUTTON "Annuler" ID PrefsCancelBtn AT (PREVRIGHT+6 82 AUTO 12)
 END
 
 /* One conversation. The title is replaced by the conversation's name (FrmCopyTitle: the resource title must be

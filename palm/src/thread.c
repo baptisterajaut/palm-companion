@@ -17,7 +17,7 @@ UInt32 ThreadKey(const NotifView *v)
 }
 
 /* CBA: full scan of the history on every refresh (up to STORE_MAX records); an index if it gets slow. */
-UInt16 ThreadsBuild(DmOpenRef db, Thread *t, UInt16 max)
+UInt16 ThreadsBuild(DmOpenRef db, const Char *app, Thread *t, UInt16 max)
 {
 	UInt16 i, j, n = 0, count = StoreCount(db);
 	NotifView v;
@@ -29,6 +29,10 @@ UInt16 ThreadsBuild(DmOpenRef db, Thread *t, UInt16 max)
 		h = StoreLock(db, i, &v);
 		if (!h)
 			continue;
+		if (*app && StrCompare(app, v.app) != 0) {
+			MemHandleUnlock(h);
+			continue;
+		}
 		key = ThreadKey(&v);
 		active = (v.hdr->flags & NF_ACTIVE) != 0;
 		unread = active && !(v.hdr->flags & NF_READ);
@@ -64,6 +68,33 @@ UInt16 ThreadMembers(DmOpenRef db, UInt32 key, UInt16 *idx, UInt16 max)
 			continue;
 		if (ThreadKey(&v) == key)
 			idx[n++] = i;
+		MemHandleUnlock(h);
+	}
+	return n;
+}
+
+UInt16 ThreadApps(DmOpenRef db, AppTab *tabs, UInt16 max)
+{
+	UInt16 i, j, n = 0, count = StoreCount(db);
+	NotifView v;
+	MemHandle h;
+	Boolean unread;
+
+	for (i = 0; i < count; i++) {
+		h = StoreLock(db, i, &v);
+		if (!h)
+			continue;
+		unread = (v.hdr->flags & NF_ACTIVE) && !(v.hdr->flags & NF_READ);
+		for (j = 0; j < n && StrCompare(tabs[j].app, v.app) != 0; j++)
+			;
+		if (j == n && n < max) {
+			StrNCopy(tabs[n].app, v.app, sizeof(tabs[n].app) - 1);
+			tabs[n].app[sizeof(tabs[n].app) - 1] = 0;
+			tabs[n].unread = 0;
+			n++;
+		}
+		if (j < n && unread)
+			tabs[j].unread++;
 		MemHandleUnlock(h);
 	}
 	return n;
