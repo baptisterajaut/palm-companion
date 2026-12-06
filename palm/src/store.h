@@ -48,6 +48,7 @@ MemHandle StoreCopy(DmOpenRef db, UInt16 index);
 void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const Char *conversation,
               const Char *sender, UInt32 posted, Boolean canReply, const Char *body);
 void StoreSetFlag(DmOpenRef db, UInt32 id, UInt8 flag, Boolean on);
+void StoreSetFlagAt(DmOpenRef db, UInt16 index, UInt8 flag, Boolean on);
 
 /* State dump: notifications not received between these calls are no longer active on the phone. */
 void StoreDumpBegin(StoreSeen *seen);

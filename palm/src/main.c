@@ -1,11 +1,15 @@
 /* Palm Companion: the phone's notifications on the Palm, with quick replies.
  * The work happens in the background engine (engine.h), which outlives the app; this is its UI.
- * Main form: status line and notification history. Detail form: one notification, reply, dismiss. */
+ * Main form: status line and the conversation threads. Detail form: one thread, reply, dismiss.
+ * 5-way: PalmOne's macros cover both the Treo (rocker chars) and palmOne (vchrNavChange) navigators, and fall
+ * back to page up/down (palmOneNavigator.h:242-330). */
 #include <PalmOS.h>
+#include <palmOneNavigator.h>
 
 #include "app.h"
 #include "engine.h"
 #include "resource.h"
+#include "thread.h"
 
 #define unixToPalm 2082844800UL /* seconds from 1904-01-01 to 1970-01-01 */
 
@@ -13,13 +17,56 @@ static Engine *gEng;            /* running (system-owned) or offline (ours) */
 static DmOpenRef gDb;           /* the history, open while the app runs; the engine writes through it */
 static UInt32 gSeenChanges;     /* gEng->changes last drawn */
 static Char gNote[48];          /* replaces the status line until the next tap or key */
-static UInt32 gDetailId;        /* notification shown by DetailForm */
-static MemHandle gDetailRec;    /* its record, copied */
 static Boolean gAutoConnect;    /* restart the engine once the main form is on screen */
+static Thread gThreads[THREAD_MAX];
+static UInt16 gThreadCount;
+static UInt32 gThreadKey;       /* thread shown by DetailForm */
+static MemHandle gThreadText;   /* its text, ours (not the field's) */
+static UInt32 gReplyId;         /* newest notification of the thread that takes a reply, 0 if none */
+static Char gHeadApp[32], gHeadWho[64];
 
 static void *GetObject(FormType *frm, UInt16 id)
 {
 	return FrmGetObjectPtr(frm, FrmGetObjectIndex(frm, id));
+}
+
+/* Appends at most max bytes of src to dst. StrPrintF has no "%.30s". */
+static void Cat(Char *dst, const Char *src, UInt16 max)
+{
+	UInt16 n = StrLen(dst);
+
+	while (*src && max--)
+		dst[n++] = *src++;
+	dst[n] = 0;
+}
+
+static UInt16 LineLen(const Char *s)
+{
+	UInt16 n = 0;
+
+	while (s[n] && s[n] != '\n' && s[n] != '\r')
+		n++;
+	return n;
+}
+
+/* "14:05" for today, the date otherwise. */
+static void FormatWhen(UInt32 posted, Char *out)
+{
+	DateTimeType when, now;
+
+	TimSecondsToDateTime(posted + unixToPalm + gEng->config.tzOffsetMin * 60, &when);
+	TimSecondsToDateTime(TimGetSeconds(), &now);
+	if (when.year == now.year && when.month == now.month && when.day == now.day)
+		TimeToAscii((UInt8)when.hour, (UInt8)when.minute, (TimeFormatType)PrefGetPreference(prefTimeFormat), out);
+	else
+		DateToAscii((UInt8)when.month, (UInt8)when.day, (UInt16)when.year,
+		            (DateFormatType)PrefGetPreference(prefDateFormat), out);
+}
+
+/* Who a thread is with: the conversation, else the sender, else the app. */
+static const Char *ThreadName(const NotifView *v)
+{
+	return *v->conversation ? v->conversation : *v->sender ? v->sender : v->app;
 }
 
 /* ---- main form ---- */
@@ -31,9 +78,9 @@ static void StatusText(Char *s)
 		return;
 	}
 	if (!gEng->config.hasPhone)
-		StrCopy(s, "Aucun t\xe9l\xe9phone choisi");
+		StrCopy(s, "Aucun t\xe9l\xe9phone (Menu)");
 	else if (!gEng->running)
-		StrCopy(s, "D\xe9\x63onnect\xe9");
+		StrCopy(s, "D\xe9\x63onnect\xe9 (Menu)");
 	else if (gEng->link.state == LINK_CONNECTING)
 		StrCopy(s, "Connexion...");
 	else if (gEng->link.state == LINK_OPEN)
@@ -65,52 +112,19 @@ static void Note(const Char *s)
 	DrawStatus();
 }
 
-/* "14:05" for today, the date otherwise. */
-static void FormatWhen(UInt32 posted, Char *out)
-{
-	DateTimeType when, now;
-
-	TimSecondsToDateTime(posted + unixToPalm + gEng->config.tzOffsetMin * 60, &when);
-	TimSecondsToDateTime(TimGetSeconds(), &now);
-	if (when.year == now.year && when.month == now.month && when.day == now.day)
-		TimeToAscii((UInt8)when.hour, (UInt8)when.minute, (TimeFormatType)PrefGetPreference(prefTimeFormat), out);
-	else
-		DateToAscii((UInt8)when.month, (UInt8)when.day, (UInt16)when.year,
-		            (DateFormatType)PrefGetPreference(prefDateFormat), out);
-}
-
-/* Appends at most max bytes of src to dst. StrPrintF has no "%.30s". */
-static void Cat(Char *dst, const Char *src, UInt16 max)
-{
-	UInt16 n = StrLen(dst);
-
-	while (*src && max--)
-		dst[n++] = *src++;
-	dst[n] = 0;
-}
-
-static UInt16 LineLen(const Char *s)
-{
-	UInt16 n = 0;
-
-	while (s[n] && s[n] != '\n' && s[n] != '\r')
-		n++;
-	return n;
-}
-
-/* One history row: bullet if unread and still on the phone, who, what, when. */
+/* One thread: bullet if something unread, dash if still on the phone, who (unread count), last message, when. */
 static void DrawRow(Int16 item, RectangleType *b, Char **unused)
 {
+	Thread *t = &gThreads[item];
 	NotifView v;
-	MemHandle h = StoreLock(gDb, (UInt16)item, &v);
+	MemHandle h = StoreLock(gDb, t->newest, &v);
 	Char when[longDateStrLength + 1], who[80];
 	Coord x = b->topLeft.x, w = b->extent.x, ww;
-	Boolean fresh;
+	Boolean fresh = t->unread > 0;
 
 	(void)unused;
 	if (!h)
 		return;
-	fresh = (v.hdr->flags & NF_ACTIVE) && !(v.hdr->flags & NF_READ);
 	FormatWhen(v.hdr->posted, when);
 	FntSetFont(stdFont);
 	ww = FntCharsWidth(when, StrLen(when));
@@ -118,18 +132,14 @@ static void DrawRow(Int16 item, RectangleType *b, Char **unused)
 	w -= ww + 3;
 	if (fresh)
 		WinDrawChars("\x95", 1, x, b->topLeft.y);
-	else if (v.hdr->flags & NF_ACTIVE)
+	else if (t->active)
 		WinDrawChars("-", 1, x + 1, b->topLeft.y);
 	x += 7;
 	w -= 7;
 	who[0] = 0;
-	if (*v.conversation && StrCompare(v.conversation, v.sender) != 0) {
-		Cat(who, v.conversation, 30);
-		Cat(who, "/", 1);
-		Cat(who, v.sender, 30);
-	} else {
-		Cat(who, *v.sender ? v.sender : v.app, 60);
-	}
+	Cat(who, ThreadName(&v), 40);
+	if (t->unread > 1)
+		StrPrintF(who + StrLen(who), " (%u)", t->unread);
 	Cat(who, ": ", 2);
 	FntSetFont(fresh ? boldFont : stdFont);
 	ww = FntCharsWidth(who, StrLen(who));
@@ -141,26 +151,61 @@ static void DrawRow(Int16 item, RectangleType *b, Char **unused)
 	MemHandleUnlock(h);
 }
 
+static void UpdateListScroll(FormType *frm)
+{
+	ListType *lst = GetObject(frm, MainList);
+	Int16 vis = LstGetVisibleItems(lst), max = (Int16)gThreadCount > vis ? (Int16)gThreadCount - vis : 0;
+
+	SclSetScrollBar(GetObject(frm, MainScroll), LstGetTopItem(lst), 0, max, vis > 1 ? vis - 1 : 1);
+}
+
+/* Rebuilds the threads; keeps the selected thread selected. */
 static void RefreshList(Boolean draw)
 {
 	FormType *frm = FrmGetActiveForm();
 	ListType *lst;
+	Int16 sel, i;
+	UInt32 key = 0;
 
 	if (FrmGetActiveFormID() != MainForm)
 		return;
 	lst = GetObject(frm, MainList);
-	LstSetListChoices(lst, NULL, (Int16)StoreCount(gDb));
-	LstSetSelection(lst, noListSelection);
+	sel = LstGetSelection(lst);
+	if (sel != noListSelection && sel < (Int16)gThreadCount)
+		key = gThreads[sel].key;
+	gThreadCount = ThreadsBuild(gDb, gThreads, THREAD_MAX);
+	LstSetListChoices(lst, NULL, (Int16)gThreadCount);
+	sel = noListSelection;
+	for (i = 0; key && i < (Int16)gThreadCount; i++)
+		if (gThreads[i].key == key)
+			sel = i;
+	LstSetSelection(lst, sel);
+	if (sel != noListSelection)
+		LstMakeItemVisible(lst, sel);
 	if (draw)
 		LstDrawList(lst);
+	UpdateListScroll(frm);
 }
 
-static void ShowConnectLabel(void)
+static void MoveSelection(FormType *frm, Int16 delta)
 {
-	FormType *frm = FrmGetActiveForm();
+	ListType *lst = GetObject(frm, MainList);
+	Int16 sel = LstGetSelection(lst);
 
-	if (FrmGetActiveFormID() == MainForm)
-		CtlSetLabel(GetObject(frm, MainConnectBtn), gEng->running ? "D\xe9\x63onnecter" : "Connecter");
+	if (!gThreadCount)
+		return;
+	if (sel == noListSelection)
+		sel = LstGetTopItem(lst);
+	else
+		sel += delta;
+	if (sel < 0)
+		sel = 0;
+	if (sel >= (Int16)gThreadCount)
+		sel = (Int16)gThreadCount - 1;
+	LstSetSelection(lst, sel);
+	LstMakeItemVisible(lst, sel);
+	LstDrawList(lst);
+	UpdateListScroll(frm);
 }
 
 /* ---- phone and engine ---- */
@@ -217,18 +262,16 @@ static void Connect(void)
 		StrPrintF(msg, "D\xe9marrage impossible (%x)", err);
 		Note(msg);
 	}
-	ShowConnectLabel();
 	DrawStatus();
 }
 
 static void Disconnect(void)
 {
 	EngineStop(gEng);
-	ShowConnectLabel();
 	DrawStatus();
 }
 
-/* ---- detail form ---- */
+/* ---- detail form: one thread ---- */
 
 static void UpdateBodyScroll(FormType *frm)
 {
@@ -251,68 +294,98 @@ static void ScrollBody(FormType *frm, Int16 lines)
 	UpdateBodyScroll(frm);
 }
 
-static void DrawDetailHeader(void)
+/* The thread's messages, oldest first, each under a "who, when" line, into gThreadText. Marks them read and
+ * finds the notification a reply goes to. */
+static void BuildThread(void)
 {
+	UInt16 idx[THREAD_MSG_MAX], n, i, size = 1;
 	NotifView v;
-	Char line[100], when[longDateStrLength + timeStringLength + 2];
-	DateTimeType dt;
+	MemHandle h;
+	Char *p, when[longDateStrLength + 1];
 
-	if (!gDetailRec)
-		return;
-	StoreView(MemHandleLock(gDetailRec), &v);
-	TimSecondsToDateTime(v.hdr->posted + unixToPalm + gEng->config.tzOffsetMin * 60, &dt);
-	DateToAscii((UInt8)dt.month, (UInt8)dt.day, (UInt16)dt.year, (DateFormatType)PrefGetPreference(prefDateFormat), when);
-	StrCat(when, " ");
-	TimeToAscii((UInt8)dt.hour, (UInt8)dt.minute, (TimeFormatType)PrefGetPreference(prefTimeFormat),
-	            when + StrLen(when));
-	FntSetFont(stdFont);
-	line[0] = 0;
-	Cat(line, v.app, 40);
-	Cat(line, "  ", 2);
-	Cat(line, when, sizeof(when));
-	if (!(v.hdr->flags & NF_ACTIVE))
-		Cat(line, " (trait\xe9)", 10);
-	WinDrawTruncChars(line, StrLen(line), 0, 15, 160);
-	FntSetFont(boldFont);
-	line[0] = 0;
-	if (*v.conversation && StrCompare(v.conversation, v.sender) != 0) {
-		Cat(line, v.conversation, 45);
-		Cat(line, " / ", 3);
+	n = ThreadMembers(gDb, gThreadKey, idx, THREAD_MSG_MAX);
+	gReplyId = 0;
+	for (i = 0; i < n; i++) {
+		h = StoreLock(gDb, idx[i], &v);
+		if (!h)
+			continue;
+		if (i == 0) {
+			StrNCopy(gHeadApp, v.app, sizeof(gHeadApp) - 1);
+			gHeadApp[sizeof(gHeadApp) - 1] = 0;
+			StrNCopy(gHeadWho, ThreadName(&v), sizeof(gHeadWho) - 1);
+			gHeadWho[sizeof(gHeadWho) - 1] = 0;
+		}
+		if (!gReplyId && (v.hdr->flags & NF_REPLY) && (v.hdr->flags & NF_ACTIVE))
+			gReplyId = v.hdr->id;
+		size += StrLen(v.sender) + longDateStrLength + 4 + StrLen(v.body) + 2;
+		MemHandleUnlock(h);
 	}
-	Cat(line, v.sender, 45);
-	WinDrawTruncChars(line, StrLen(line), 0, 26, 160);
-	FntSetFont(stdFont);
-	MemHandleUnlock(gDetailRec);
+	if (gThreadText)
+		MemHandleFree(gThreadText);
+	gThreadText = MemHandleNew(size);
+	if (!gThreadText)
+		return;
+	p = MemHandleLock(gThreadText);
+	*p = 0;
+	for (i = n; i-- > 0;) {
+		h = StoreLock(gDb, idx[i], &v);
+		if (!h)
+			continue;
+		FormatWhen(v.hdr->posted, when);
+		StrCat(p, *v.sender ? v.sender : v.app);
+		StrCat(p, ", ");
+		StrCat(p, when);
+		StrCat(p, "\n");
+		StrCat(p, v.body);
+		StrCat(p, i ? "\n\n" : "");
+		MemHandleUnlock(h);
+		StoreSetFlagAt(gDb, idx[i], NF_READ, true); /* same index: flags do not reorder the store */
+	}
+	MemHandleUnlock(gThreadText);
 }
 
-static void OpenDetail(FormType *frm)
+static void DrawThreadHeader(void)
 {
-	NotifView v;
-	Char *base;
-	UInt16 index = StoreFind(gDb, gDetailId), off, len;
-	Boolean canReply;
+	RectangleType r;
 
-	gDetailRec = index == STORE_NONE ? NULL : StoreCopy(gDb, index);
-	if (!gDetailRec) {
+	RctSetRectangle(&r, 0, 15, 160, 24);
+	WinEraseRectangle(&r, 0);
+	FntSetFont(stdFont);
+	WinDrawTruncChars(gHeadApp, StrLen(gHeadApp), 0, 15, 160);
+	FntSetFont(boldFont);
+	WinDrawTruncChars(gHeadWho, StrLen(gHeadWho), 0, 26, 160);
+	FntSetFont(stdFont);
+}
+
+/* (Re)fills the form from the store, scrolled to the newest message. */
+static void ShowThreadText(FormType *frm, Boolean draw)
+{
+	FieldType *fld = GetObject(frm, DetailBody);
+	UInt16 pos, textH, fieldH, reply = FrmGetObjectIndex(frm, DetailReply), btn;
+
+	FldSetTextHandle(fld, NULL);
+	BuildThread();
+	if (!gThreadText) {
 		FrmGotoForm(MainForm);
 		return;
 	}
-	base = MemHandleLock(gDetailRec);
-	StoreView(base, &v);
-	off = (UInt16)(v.body - base);
-	len = StrLen(v.body);
-	canReply = (v.hdr->flags & NF_REPLY) != 0;
-	MemHandleUnlock(gDetailRec);
-	FldSetText(GetObject(frm, DetailBody), gDetailRec, off, len + 1);
-	if (!canReply) {
-		FrmHideObject(frm, FrmGetObjectIndex(frm, DetailReply));
-		FrmHideObject(frm, FrmGetObjectIndex(frm, DetailReplyBtn));
+	FldSetTextHandle(fld, gThreadText);
+	FldGetScrollValues(fld, &pos, &textH, &fieldH);
+	if (textH > fieldH)
+		FldScrollField(fld, textH - fieldH, winDown);
+	btn = FrmGetObjectIndex(frm, DetailReplyBtn);
+	if (gReplyId) {
+		FrmShowObject(frm, reply);
+		FrmShowObject(frm, btn);
+	} else {
+		FrmHideObject(frm, reply);
+		FrmHideObject(frm, btn);
 	}
-	FrmDrawForm(frm);
-	DrawDetailHeader();
+	if (draw) {
+		FldDrawField(fld);
+		DrawThreadHeader();
+	}
 	UpdateBodyScroll(frm);
-	if (canReply)
-		FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
 }
 
 static void ActionDone(Boolean queued, const Char *sent, const Char *waiting)
@@ -331,56 +404,121 @@ static void ActionDone(Boolean queued, const Char *sent, const Char *waiting)
 	FrmGotoForm(MainForm);
 }
 
-static void ShowDetail(UInt32 id)
+static void Reply(FormType *frm)
 {
-	gDetailId = id;
-	StoreSetFlag(gDb, id, NF_READ, true);
+	Char *text = FldGetTextPtr(GetObject(frm, DetailReply));
+
+	if (!gReplyId || !text || !*text)
+		return;
+	ActionDone(EngineReply(gEng, gReplyId, text), "R\xe9ponse envoy\xe9\x65", "R\xe9ponse gard\xe9\x65");
+}
+
+/* Dismisses, on the phone, every notification of the thread still there. */
+static void DismissThread(void)
+{
+	UInt16 idx[THREAD_MSG_MAX], n, i;
+	NotifView v;
+	MemHandle h;
+	UInt32 id;
+	Boolean active, queued = true;
+
+	n = ThreadMembers(gDb, gThreadKey, idx, THREAD_MSG_MAX);
+	for (i = 0; i < n && queued; i++) {
+		h = StoreLock(gDb, idx[i], &v);
+		if (!h)
+			continue;
+		id = v.hdr->id;
+		active = (v.hdr->flags & NF_ACTIVE) != 0;
+		MemHandleUnlock(h);
+		if (!active)
+			continue;
+		queued = EngineDismiss(gEng, id);
+		if (queued)
+			StoreSetFlagAt(gDb, idx[i], NF_ACTIVE, false);
+	}
+	ActionDone(queued, "Effac\xe9 sur le t\xe9l\xe9phone", "Effacement gard\xe9");
+}
+
+static void ShowThread(UInt32 key)
+{
+	gThreadKey = key;
 	FrmGotoForm(DetailForm);
+}
+
+/* The thread of notification id (popup "Voir"). */
+static void ShowThreadOf(UInt32 id)
+{
+	UInt16 index = StoreFind(gDb, id);
+	NotifView v;
+	MemHandle h = index == STORE_NONE ? NULL : StoreLock(gDb, index, &v);
+
+	if (!h)
+		return;
+	gThreadKey = ThreadKey(&v);
+	MemHandleUnlock(h);
+	FrmGotoForm(DetailForm);
+}
+
+static Boolean ReplyEmpty(FormType *frm)
+{
+	Char *text = FldGetTextPtr(GetObject(frm, DetailReply));
+
+	return !text || !*text;
 }
 
 static Boolean DetailHandleEvent(EventType *e)
 {
 	FormType *frm = FrmGetActiveForm();
-	FieldType *fld;
-	Char *text;
 
 	switch (e->eType) {
 	case frmOpenEvent:
-		OpenDetail(frm);
+		ShowThreadText(frm, false);
+		FrmDrawForm(frm);
+		DrawThreadHeader();
+		if (gReplyId)
+			FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
 		return true;
 	case frmUpdateEvent:
 		FrmDrawForm(frm);
-		DrawDetailHeader();
+		DrawThreadHeader();
 		return true;
 	case frmCloseEvent:
-		/* the record copy is ours, not the field's */
-		FldSetTextHandle(GetObject(frm, DetailBody), NULL);
-		if (gDetailRec)
-			MemHandleFree(gDetailRec);
-		gDetailRec = NULL;
+		FldSetTextHandle(GetObject(frm, DetailBody), NULL); /* the text is ours, not the field's */
+		if (gThreadText)
+			MemHandleFree(gThreadText);
+		gThreadText = NULL;
 		return false;
 	case sclRepeatEvent:
 		ScrollBody(frm, e->data.sclRepeat.newValue - e->data.sclRepeat.value);
 		return false;
 	case keyDownEvent:
-		if (e->data.keyDown.chr == vchrPageUp || e->data.keyDown.chr == vchrPageDown) {
-			ScrollBody(frm, e->data.keyDown.chr == vchrPageUp ? -5 : 5);
+		/* up/down scroll the messages; left goes back unless a reply is being typed (it moves the cursor
+		 * then); center sends the reply */
+		if (NavDirectionPressed(e, Up)) {
+			ScrollBody(frm, -3);
+			return true;
+		}
+		if (NavDirectionPressed(e, Down)) {
+			ScrollBody(frm, 3);
+			return true;
+		}
+		if (NavDirectionPressed(e, Left) && ReplyEmpty(frm)) {
+			FrmGotoForm(MainForm);
+			return true;
+		}
+		if (NavSelectPressed(e)) {
+			if (!ReplyEmpty(frm))
+				Reply(frm);
 			return true;
 		}
 		break;
 	case ctlSelectEvent:
 		switch (e->data.ctlSelect.controlID) {
 		case DetailReplyBtn:
-			fld = GetObject(frm, DetailReply);
-			text = FldGetTextPtr(fld);
-			if (!text || !*text)
-				return true;
-			StoreSetFlag(gDb, gDetailId, NF_READ, true);
-			ActionDone(EngineReply(gEng, gDetailId, text), "R\xe9ponse envoy\xe9\x65", "R\xe9ponse gard\xe9\x65");
+			Reply(frm);
 			return true;
 		case DetailDismissBtn:
-			StoreSetFlag(gDb, gDetailId, NF_ACTIVE, false);
-			ActionDone(EngineDismiss(gEng, gDetailId), "Effac\xe9\x65 sur le t\xe9l\xe9phone", "Effacement gard\xe9");
+			DismissThread();
 			return true;
 		case DetailBackBtn:
 			FrmGotoForm(MainForm);
@@ -395,18 +533,23 @@ static Boolean DetailHandleEvent(EventType *e)
 
 /* ---- main form events ---- */
 
+static void OpenSelected(FormType *frm)
+{
+	Int16 sel = LstGetSelection(GetObject(frm, MainList));
+
+	if (sel != noListSelection && sel < (Int16)gThreadCount)
+		ShowThread(gThreads[sel].key);
+}
+
 static Boolean MainHandleEvent(EventType *e)
 {
 	FormType *frm = FrmGetActiveForm();
-	MemHandle h;
-	NotifView v;
-	UInt32 id;
+	ListType *lst;
 
 	switch (e->eType) {
 	case frmOpenEvent:
 		LstSetDrawFunction(GetObject(frm, MainList), DrawRow);
 		RefreshList(false);
-		ShowConnectLabel();
 		FrmDrawForm(frm);
 		DrawStatus();
 		return true;
@@ -415,22 +558,33 @@ static Boolean MainHandleEvent(EventType *e)
 		DrawStatus();
 		return true;
 	case lstSelectEvent:
-		h = StoreLock(gDb, (UInt16)e->data.lstSelect.selection, &v);
-		if (!h)
-			return true;
-		id = v.hdr->id;
-		MemHandleUnlock(h);
-		ShowDetail(id);
+		OpenSelected(frm);
 		return true;
-	case ctlSelectEvent:
-		switch (e->data.ctlSelect.controlID) {
-		case MainConnectBtn:
-			if (gEng->running)
-				Disconnect();
-			else
+	case sclRepeatEvent:
+		lst = GetObject(frm, MainList);
+		LstSetTopItem(lst, e->data.sclRepeat.newValue);
+		LstDrawList(lst);
+		return false;
+	case keyDownEvent:
+		if (NavSelectPressed(e)) {
+			OpenSelected(frm);
+			return true;
+		}
+		if (NavDirectionPressed(e, Up) || NavDirectionPressed(e, Down)) {
+			MoveSelection(frm, NavDirectionPressed(e, Up) ? -1 : 1);
+			return true;
+		}
+		break;
+	case menuEvent:
+		switch (e->data.menu.itemID) {
+		case MenuConnect:
+			if (!gEng->running)
 				Connect();
 			return true;
-		case MainPhoneBtn:
+		case MenuDisconnect:
+			Disconnect();
+			return true;
+		case MenuPhone:
 			if (gEng->running)
 				Disconnect();
 			if (PickPhone())
@@ -485,9 +639,12 @@ static void AppEventLoop(void)
 			EngineSeen(gEng); /* screen back on with Palm Companion in front */
 		if (gEng->changes != gSeenChanges) {
 			gSeenChanges = gEng->changes;
-			RefreshList(true);
-			DrawStatus();
-			ShowConnectLabel();
+			if (FrmGetActiveFormID() == MainForm) {
+				RefreshList(true);
+				DrawStatus();
+			} else if (FrmGetActiveFormID() == DetailForm) {
+				ShowThreadText(FrmGetActiveForm(), true);
+			}
 		}
 	} while (e.eType != appStopEvent);
 }
@@ -514,12 +671,10 @@ UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 	gSeenChanges = gEng->changes;
 	EngineSeen(gEng);
 	gAutoConnect = !gEng->running && gEng->config.hasPhone && gEng->config.wantLink;
+	FrmGotoForm(MainForm);
 	if (gEng->openId) { /* the popup's "Voir" */
-		FrmGotoForm(MainForm);
-		ShowDetail(gEng->openId);
+		ShowThreadOf(gEng->openId);
 		gEng->openId = 0;
-	} else {
-		FrmGotoForm(MainForm);
 	}
 	AppEventLoop();
 	FrmCloseAllForms();

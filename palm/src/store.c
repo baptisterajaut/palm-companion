@@ -97,13 +97,20 @@ void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const C
 	NotifHdr hdr;
 	MemHandle h;
 	void *p;
+	UInt8 read = 0;
 
 	if (!db)
 		return;
 	markSeen(seen, id);
-	hdr.flags = 0;
 	if (index != STORE_NONE) {
-		headerAt(db, index, &hdr); /* keep NF_READ */
+		headerAt(db, index, &hdr);
+		read = hdr.flags & NF_READ;
+		if (hdr.posted != posted) { /* moved in time: reinsert to keep the store sorted */
+			DmRemoveRecord(db, index);
+			index = STORE_NONE;
+		}
+	}
+	if (index != STORE_NONE) {
 		h = DmResizeRecord(db, index, size);
 		if (h)
 			h = DmGetRecord(db, index);
@@ -115,14 +122,13 @@ void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const C
 			if (hdr.posted <= posted)
 				break;
 		}
-		hdr.flags = 0;
 		h = DmNewRecord(db, &index, size);
 	}
 	if (!h)
 		return; /* CBA: storage full drops the notification silently */
 	hdr.id = id;
 	hdr.posted = posted;
-	hdr.flags = (UInt8)((hdr.flags & NF_READ) | NF_ACTIVE | (canReply ? NF_REPLY : 0));
+	hdr.flags = (UInt8)(read | NF_ACTIVE | (canReply ? NF_REPLY : 0));
 	hdr.pad = 0;
 	p = MemHandleLock(h);
 	DmWrite(p, 0, &hdr, sizeof(hdr));
@@ -141,7 +147,7 @@ void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const C
 		DmRemoveRecord(db, StoreCount(db) - 1);
 }
 
-static void setFlagAt(DmOpenRef db, UInt16 index, UInt8 flag, Boolean on)
+void StoreSetFlagAt(DmOpenRef db, UInt16 index, UInt8 flag, Boolean on)
 {
 	NotifHdr hdr;
 	MemHandle h;
@@ -161,7 +167,7 @@ void StoreSetFlag(DmOpenRef db, UInt32 id, UInt8 flag, Boolean on)
 	UInt16 index = StoreFind(db, id);
 
 	if (index != STORE_NONE)
-		setFlagAt(db, index, flag, on);
+		StoreSetFlagAt(db, index, flag, on);
 }
 
 void StoreDumpBegin(StoreSeen *seen)
@@ -184,6 +190,6 @@ void StoreDumpEnd(DmOpenRef db, StoreSeen *seen)
 		for (j = 0; j < seen->count && seen->ids[j] != hdr.id; j++)
 			;
 		if (j == seen->count)
-			setFlagAt(db, i, NF_ACTIVE, false);
+			StoreSetFlagAt(db, i, NF_ACTIVE, false);
 	}
 }

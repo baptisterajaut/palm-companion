@@ -4,10 +4,13 @@
 
 #define MainForm         1000
 #define MainList         1001
-#define MainConnectBtn   1002
-#define MainPhoneBtn     1003
+#define MainScroll       1002
+#define MainMenu         1000
+#define MenuConnect      1010
+#define MenuDisconnect   1011
+#define MenuPhone        1012
 
-#define DetailForm       1100
+#define DetailForm       1100 /* one conversation thread */
 #define DetailBody       1101
 #define DetailScroll     1102
 #define DetailReply      1103
