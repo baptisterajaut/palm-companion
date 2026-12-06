@@ -10,6 +10,10 @@
 
 #define unixToPalm 2082844800UL /* seconds from 1904-01-01 to 1970-01-01 */
 
+/* Treo: broadcast after the sleep request; deferring it gives "REM sleep", screen off while the app keeps
+ * running (PalmOne/Incs/common/system/HsCreators.h:472-484, sample PalmOne/Samples/_REMTimer). */
+#define hsNotifyRemSleepRequestEvent 'REMq'
+
 typedef struct {
 	BtLibDeviceAddressType phone;
 	UInt8 hasPhone;
@@ -656,10 +660,30 @@ static void AppEventLoop(void)
 	} while (e.eType != appStopEvent);
 }
 
+static void RemSleepNotify(Boolean on)
+{
+	UInt16 card;
+	LocalID db;
+
+	SysCurAppDatabase(&card, &db);
+	if (on)
+		SysNotifyRegister(card, db, hsNotifyRemSleepRequestEvent, NULL, sysNotifyNormalPriority, NULL);
+	else
+		SysNotifyUnregister(card, db, hsNotifyRemSleepRequestEvent, sysNotifyNormalPriority);
+}
+
 UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 {
-	(void)cmdPBP;
-	(void)launchFlags;
+	SysNotifyParamType *n;
+
+	if (cmd == sysAppLaunchCmdNotify && (launchFlags & sysAppLaunchFlagSubCall)) {
+		/* Screen off with the link wanted: keep running (REM sleep) so a notification can buzz the Palm.
+		 * CBA: the 50 ms loop keeps turning in REM sleep; measure the battery cost before tuning it. */
+		n = (SysNotifyParamType *)cmdPBP;
+		if (n->notifyType == hsNotifyRemSleepRequestEvent && gWantLink)
+			((SleepEventParamType *)n->notifyDetailsP)->deferSleep++;
+		return 0;
+	}
 	if (cmd != sysAppLaunchCmdNormalLaunch)
 		return 0;
 	LoadPrefs();
@@ -674,7 +698,9 @@ UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 	gAutoConnect = gConfig.hasPhone;
 	gRetryDelay = retryMin;
 	FrmGotoForm(MainForm);
+	RemSleepNotify(true);
 	AppEventLoop();
+	RemSleepNotify(false);
 	LinkClose();
 	FrmCloseAllForms();
 	StoreClose();
