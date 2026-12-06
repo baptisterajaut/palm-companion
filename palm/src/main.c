@@ -122,6 +122,38 @@ static void DrawTitleRight(const Char *s)
 	WinDrawTruncChars(s, StrLen(s), 160 - w - 1, 1, w);
 }
 
+/* ---- 5-way ----
+ * Measured on the Treo 650 (2026-12-06): up/down come as vchrPageUp/vchrPageDown (0x0B/0x0C) with
+ * commandKeyMask and keyCode 0x0B/0x0C. PalmOne's NavDirectionPressed misses them: that keyCode has bits it takes
+ * for palmOne nav bits, so it classifies the event as a palmOne one and then finds no direction (the trap
+ * palmOneNavigator.h:106-117 describes for the Treo 600). So the chars are tested first. */
+
+static Boolean KeyUp(EventType *e)
+{
+	WChar c = e->data.keyDown.chr;
+
+	return c == vchrPageUp || c == chrUpArrow || NavDirectionPressed(e, Up);
+}
+
+static Boolean KeyDown(EventType *e)
+{
+	WChar c = e->data.keyDown.chr;
+
+	return c == vchrPageDown || c == chrDownArrow || NavDirectionPressed(e, Down);
+}
+
+static Boolean KeyLeft(EventType *e)
+{
+	WChar c = e->data.keyDown.chr;
+
+	return c == vchrRockerLeft || c == chrLeftArrow || NavDirectionPressed(e, Left);
+}
+
+static Boolean KeyCenter(EventType *e)
+{
+	return e->data.keyDown.chr == vchrRockerCenter || NavSelectPressed(e);
+}
+
 /* ---- main form ---- */
 
 static void StatusText(Char *s)
@@ -694,7 +726,6 @@ static Boolean DetailHandleEvent(EventType *e)
 {
 	FormType *frm = FrmGetActiveForm();
 	FieldType *fld;
-	WChar c;
 
 	switch (e->eType) {
 	case frmOpenEvent:
@@ -727,20 +758,19 @@ static Boolean DetailHandleEvent(EventType *e)
 	case keyDownEvent:
 		/* up/down scroll the messages; left goes back unless a reply is being typed (it moves the cursor
 		 * then); center sends the reply */
-		c = e->data.keyDown.chr;
-		if (NavDirectionPressed(e, Up) || c == chrUpArrow) {
+		if (KeyUp(e)) {
 			ScrollMsgs(frm, -3);
 			return true;
 		}
-		if (NavDirectionPressed(e, Down) || c == chrDownArrow) {
+		if (KeyDown(e)) {
 			ScrollMsgs(frm, 3);
 			return true;
 		}
-		if ((NavDirectionPressed(e, Left) || c == chrLeftArrow) && ReplyEmpty(frm)) {
+		if (KeyLeft(e) && ReplyEmpty(frm)) {
 			FrmGotoForm(MainForm);
 			return true;
 		}
-		if (NavSelectPressed(e) || c == vchrRockerCenter) {
+		if (KeyCenter(e)) {
 			Reply(frm);
 			return true;
 		}
@@ -781,7 +811,6 @@ static Boolean MainHandleEvent(EventType *e)
 {
 	FormType *frm = FrmGetActiveForm();
 	ListType *lst;
-	WChar c;
 
 	switch (e->eType) {
 	case frmOpenEvent:
@@ -803,16 +832,15 @@ static Boolean MainHandleEvent(EventType *e)
 		LstDrawList(lst);
 		return false;
 	case keyDownEvent:
-		c = e->data.keyDown.chr;
-		if (NavSelectPressed(e) || c == vchrRockerCenter) {
+		if (KeyCenter(e)) {
 			OpenSelected(frm);
 			return true;
 		}
-		if (NavDirectionPressed(e, Up) || c == chrUpArrow) {
+		if (KeyUp(e)) {
 			MoveSelection(frm, -1);
 			return true;
 		}
-		if (NavDirectionPressed(e, Down) || c == chrDownArrow) {
+		if (KeyDown(e)) {
 			MoveSelection(frm, 1);
 			return true;
 		}
