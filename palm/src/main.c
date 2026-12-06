@@ -6,6 +6,9 @@
  * back to page up/down (palmOneNavigator.h:242-330); arrow chars are taken too (a focused field may get them). */
 #include <PalmOS.h>
 #include <palmOneNavigator.h>
+#include <HsNavCommon.h> /* HsExt.h uses its types without including it */
+#include <HsExt.h>
+#include <HsKeyTypes.h>
 
 #include "app.h"
 #include "engine.h"
@@ -66,6 +69,7 @@ static UInt32 gThreadKey;       /* thread shown by DetailForm */
 static UInt32 gOpenKey;         /* thread DetailForm was opened on: its draft is saved under it at close */
 static Boolean gNewBelow;       /* new messages arrived under the scrolled-up view */
 static Boolean gHadReply;       /* the thread took replies once (its notification is gone now) */
+static UInt16 gBtnSel;          /* the button the 5-way selected (DetailReplyBtn, DetailBackBtn), 0 if none */
 static MemHandle gThreadText;   /* per message: "who<TAB>when", NUL, body, NUL */
 static MsgLine gLines[LINES_MAX];
 static UInt16 gLineCount, gTop;
@@ -1047,6 +1051,7 @@ static void OpenThread(FormType *frm)
 	FieldType *fld = GetObject(frm, DetailReply);
 
 	gOpenKey = gThreadKey;
+	gBtnSel = 0; /* the form is drawn anew */
 	FldDelete(fld, 0, FldGetTextLength(fld));
 	LayoutReply(frm, lineH, false);
 	ShowThreadText(frm, false, false);
@@ -1087,6 +1092,48 @@ static void MoveCursor(FormType *frm, Int16 delta)
 		FldSetInsPtPosition(fld, (UInt16)pos);
 }
 
+/* Frames the button id as the 5-way's selection (0: none). The selection takes the focus off the reply. */
+static void SelectButton(FormType *frm, UInt16 id)
+{
+	RectangleType r;
+
+	if (gBtnSel) {
+		FrmGetObjectBounds(frm, FrmGetObjectIndex(frm, gBtnSel), &r);
+		WinEraseRectangleFrame(boldRoundFrame, &r);
+	}
+	gBtnSel = id;
+	if (!id)
+		return;
+	FrmSetFocus(frm, noFocus);
+	FrmGetObjectBounds(frm, FrmGetObjectIndex(frm, id), &r);
+	WinDrawRectangleFrame(boldRoundFrame, &r);
+}
+
+static void FocusReply(FormType *frm)
+{
+	SelectButton(frm, 0);
+	FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
+}
+
+/* Enter with Alt or Shift held: a new line. The Treo puts neither in the key's modifiers (Alt+Enter came as a
+ * plain Enter, 2026-12-06); its keyboard state is asked instead. CBA: the title shows that state on each Enter
+ * until it is confirmed on the device. */
+static Boolean NewLineEnter(const EventType *e)
+{
+	Boolean caps = false, num = false, optLock = false, autoShift = false;
+	UInt16 temp = 0;
+	Char s[32];
+
+	if (e->data.keyDown.modifiers & (optionKeyMask | shiftKeyMask))
+		return true;
+	if (!gEng->treo)
+		return false;
+	HsGrfGetStateExt(&caps, &num, &optLock, &temp, &autoShift);
+	StrPrintF(s, "t%u o%u c%u a%u m%x", temp, optLock, caps, autoShift, e->data.keyDown.modifiers);
+	DrawTitleRight(s, false);
+	return temp == hsGrfTempShiftOpt || temp == grfTempShiftUpper || optLock;
+}
+
 static Boolean DetailHandleEvent(EventType *e)
 {
 	FormType *frm = FrmGetActiveForm();
@@ -1103,7 +1150,13 @@ static Boolean DetailHandleEvent(EventType *e)
 		FrmDrawForm(frm);
 		DrawNoReply();
 		DrawDetailTitle();
+		if (gBtnSel)
+			SelectButton(frm, gBtnSel);
 		return true;
+	case penDownEvent:
+		if (gBtnSel)
+			SelectButton(frm, 0);
+		return false;
 	case frmCloseEvent:
 		SetDraft(gOpenKey, FldGetTextPtr(GetObject(frm, DetailReply)));
 		if (gThreadText)
@@ -1121,11 +1174,32 @@ static Boolean DetailHandleEvent(EventType *e)
 		FldSetInsPtPosition(fld, e->data.fldHeightChanged.currentPos);
 		return true;
 	case keyDownEvent:
-		/* up/down scroll the messages; down at the bottom goes into the reply field, up leaves it. Left/right
-		 * move the cursor in a reply being typed, else go back and to the next unread conversation. Center and
-		 * Enter send, Alt+Enter is a new line. Typing outside the field types into it. */
+		/* up/down scroll the messages; down at the bottom goes into the reply field, then to the buttons
+		 * (left/right between them, center or Enter presses), up comes back. Left/right move the cursor in a
+		 * reply being typed, else go back and to the next unread conversation. Center and Enter send,
+		 * Alt+Enter or Shift+Enter is a new line. Typing outside the field types into it. */
 		inField = gReplyId && FrmGetFocus(frm) == FrmGetObjectIndex(frm, DetailReply);
 		c = e->data.keyDown.chr;
+		if (gBtnSel) {
+			if (KeyUp(e)) {
+				if (gReplyId)
+					FocusReply(frm);
+				else
+					SelectButton(frm, 0);
+				return true;
+			}
+			if (KeyLeft(e) || KeyRight(e)) {
+				if (gReplyId)
+					SelectButton(frm, gBtnSel == DetailReplyBtn ? DetailBackBtn : DetailReplyBtn);
+				return true;
+			}
+			if (KeyCenter(e) || c == chrLineFeed || c == chrCarriageReturn) {
+				CtlHitControl(GetObject(frm, gBtnSel));
+				return true;
+			}
+			if (KeyDown(e))
+				return true;
+		}
 		if (KeyUp(e)) {
 			if (inField)
 				FrmSetFocus(frm, noFocus);
@@ -1134,10 +1208,14 @@ static Boolean DetailHandleEvent(EventType *e)
 			return true;
 		}
 		if (KeyDown(e)) {
-			if (!inField && gReplyId && gTop >= MaxTop(frm))
-				FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
-			else if (!inField)
+			if (inField)
+				SelectButton(frm, DetailReplyBtn);
+			else if (gTop < MaxTop(frm))
 				ScrollMsgs(frm, 3);
+			else if (gReplyId)
+				FocusReply(frm);
+			else
+				SelectButton(frm, DetailBackBtn);
 			return true;
 		}
 		if ((KeyLeft(e) || KeyRight(e)) && !ReplyEmpty(frm)) {
@@ -1152,10 +1230,14 @@ static Boolean DetailHandleEvent(EventType *e)
 			NextUnreadHere(frm);
 			return true;
 		}
-		if ((c == chrLineFeed || c == chrCarriageReturn) && (e->data.keyDown.modifiers & optionKeyMask)) {
-			if (!inField && gReplyId) /* Alt+Enter: a new line in the reply */
-				FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply));
-			return false;
+		if ((c == chrLineFeed || c == chrCarriageReturn) && NewLineEnter(e)) {
+			/* inserted here: the field did nothing with an Alt+Enter it was passed (Treo, 2026-12-06) */
+			if (gReplyId) {
+				if (!inField)
+					FocusReply(frm);
+				FldInsert(GetObject(frm, DetailReply), "\n", 1);
+			}
+			return true;
 		}
 		if (KeyCenter(e) || c == chrLineFeed || c == chrCarriageReturn) {
 			Reply(frm);
@@ -1163,12 +1245,14 @@ static Boolean DetailHandleEvent(EventType *e)
 		}
 		if (!inField && gReplyId && !(e->data.keyDown.modifiers & commandKeyMask) &&
 		    (c >= chrSpace || c == chrBackspace))
-			FrmSetFocus(frm, FrmGetObjectIndex(frm, DetailReply)); /* the field takes this key, FrmHandleEvent */
+			FocusReply(frm); /* the field takes this key, FrmHandleEvent */
 		break;
 	case ctlSelectEvent:
 		switch (e->data.ctlSelect.controlID) {
 		case DetailReplyBtn:
 			Reply(frm);
+			if (gBtnSel)
+				SelectButton(frm, gBtnSel); /* Reply redrew the form */
 			return true;
 		case DetailBackBtn:
 			FrmGotoForm(MainForm);
