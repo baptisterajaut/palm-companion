@@ -15,6 +15,7 @@ concurrency:
 jobs:
   build:
     uses: ./.github/workflows/ci.yml
+    secrets: inherit # the release key
 
   publish:
     needs: build
@@ -26,15 +27,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # CBA: debug-signed APK. Each CI run signs with a fresh debug key, so a release APK cannot be
-      # installed over the previous one (uninstall first). Release signing needs a keystore in secrets
-      # (base64 keystore + passwords) and a signingConfig in android/app/build.gradle.kts.
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          mv dist/app-debug.apk "dist/palm-companion-$TAG-debug.apk"
+          # Signed with the release key (secrets ANDROID_KEYSTORE_*), so it installs over earlier releases.
+          [ -f dist/app-release.apk ] || { echo "no signed app-release.apk: set the ANDROID_KEYSTORE_* secrets" >&2; exit 1; }
+          mv dist/app-release.apk "dist/palm-companion-$TAG.apk"
+          rm dist/app-debug.apk
           ls -l dist
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Palm Companion $TAG" \
-            --notes "companion-en.prc / companion-fr.prc: the Palm OS app (Treo 650, English or French). The APK is debug-signed: uninstall the previous build before installing it."
+            --notes "companion-en.prc / companion-fr.prc: the Palm OS app (Treo 650, English or French). palm-companion-$TAG.apk: the Android app (Android 13+)."

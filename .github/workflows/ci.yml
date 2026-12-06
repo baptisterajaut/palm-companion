@@ -47,6 +47,10 @@ jobs:
   android:
     name: Android
     runs-on: ubuntu-24.04
+    env:
+      # Absent on forks' pull requests: the build then falls back to the debug key, unsigned release.
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      PC_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,11 +63,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-provider: basic
+      - name: Release key
+        if: env.KEYSTORE_B64 != ''
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d >"$RUNNER_TEMP/release.jks"
+          echo "PC_STORE_FILE=$RUNNER_TEMP/release.jks" >>"$GITHUB_ENV"
       # :protocol is a plain JVM module: testDebugUnitTest does not reach its tests (the vectors).
-      - run: ./gradlew :protocol:test testDebugUnitTest assembleDebug
+      - run: ./gradlew :protocol:test testDebugUnitTest assembleDebug assembleRelease
         working-directory: android
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          # app-release.apk only exists when signed (with the key); without it Gradle writes app-release-unsigned.apk.
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
