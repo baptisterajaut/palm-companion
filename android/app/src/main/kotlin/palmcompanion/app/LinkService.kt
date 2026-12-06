@@ -68,7 +68,7 @@ class LinkService : Service() {
         val adapter = getSystemService(BluetoothManager::class.java).adapter
         while (!Thread.currentThread().isInterrupted) {
             try {
-                // CBA: secure (authenticated + encrypted) RFCOMM; switch to the insecure variant if the Treo's BT 1.1 stack refuses it.
+                // Secure (authenticated + encrypted) RFCOMM: the Treo 650 accepts it.
                 val srv = adapter.listenUsingRfcommWithServiceRecord("Palm Companion", SPP_UUID)
                 server = srv
                 setStatus("En attente du Palm")
