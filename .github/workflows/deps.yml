@@ -5,7 +5,7 @@ name: Deps
 # replacing an existing asset, so the SHA-256 pinned in ci/palm-toolchain.sh stays valid.
 on:
   push:
-    branches: [master]
+    branches: [main]
     paths: [ci/build-deps.sh, .github/workflows/deps.yml]
   workflow_dispatch:
 

@@ -4,7 +4,7 @@ name: CI
 # Also called by release.yml, which attaches the uploaded artifacts to a draft release.
 on:
   push:
-    branches: [master]
+    branches: [main]
   pull_request:
   workflow_dispatch:
   workflow_call:
