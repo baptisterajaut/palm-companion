@@ -21,5 +21,7 @@ Boolean LinkIsOpen(void);
 /* Reads what has arrived, without waiting. Returns the byte count, or -1 if the link dropped. */
 Int32 LinkRead(void *buf, UInt32 cap);
 Boolean LinkSend(const void *buf, UInt32 len);
+/* Why the last read or send failed: Serial Manager error and serLineError* flags (SerialMgr.h). */
+void LinkLastError(Err *err, UInt16 *lineErrs);
 
 #endif

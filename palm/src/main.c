@@ -260,6 +260,17 @@ static void Connect(void)
 	ShowConnectLabel();
 }
 
+static void LinkLost(void)
+{
+	Char msg[40];
+	Err err;
+	UInt16 lineErrs;
+
+	LinkLastError(&err, &lineErrs);
+	StrPrintF(msg, "Liaison perdue (%x/%x)", err, lineErrs);
+	LinkDown(msg);
+}
+
 /* Feeds what the phone sent to the session. */
 static void PumpLink(void)
 {
@@ -268,7 +279,7 @@ static void PumpLink(void)
 	while (LinkIsOpen()) {
 		n = LinkRead(gRx, sizeof(gRx));
 		if (n < 0) {
-			LinkDown("Liaison perdue");
+			LinkLost();
 			return;
 		}
 		if (n == 0)
@@ -284,7 +295,7 @@ static void PumpLink(void)
 void pc_host_send(const char *line, uint16_t len)
 {
 	if (!LinkSend(line, len))
-		LinkDown("Liaison perdue");
+		LinkLost();
 }
 
 void pc_host_close(const char *reason)

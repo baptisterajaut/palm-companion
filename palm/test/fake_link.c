@@ -51,6 +51,12 @@ void LinkClose(void)
 	open_ = false;
 }
 
+void LinkLastError(Err *err, UInt16 *lineErrs)
+{
+	*err = 0;
+	*lineErrs = 0;
+}
+
 Boolean LinkIsOpen(void)
 {
 	return open_;

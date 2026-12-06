@@ -7,6 +7,26 @@
 
 static UInt16 port;
 static Boolean open_;
+static Err lastErr;
+static UInt16 lastLineErrs;
+
+/* Records why the port failed (error code and serLineError* flags), then closes it. */
+static void Fail(Err err)
+{
+	UInt32 status;
+
+	lastErr = err;
+	lastLineErrs = 0;
+	SrmGetStatus(port, &status, &lastLineErrs);
+	SrmClearErr(port);
+	LinkClose();
+}
+
+void LinkLastError(Err *err, UInt16 *lineErrs)
+{
+	*err = lastErr;
+	*lineErrs = lastLineErrs;
+}
 
 static Err OpenLib(UInt16 *ref)
 {
@@ -95,16 +115,14 @@ Int32 LinkRead(void *buf, UInt32 cap)
 		return -1;
 	err = SrmReceiveCheck(port, &avail);
 	if (err) {
-		SrmClearErr(port);
-		LinkClose();
+		Fail(err);
 		return -1;
 	}
 	if (!avail)
 		return 0;
 	n = SrmReceive(port, buf, avail < cap ? avail : cap, 0, &err);
 	if (err && err != serErrTimeOut) {
-		SrmClearErr(port);
-		LinkClose();
+		Fail(err);
 		return -1;
 	}
 	return (Int32)n;
@@ -118,8 +136,7 @@ Boolean LinkSend(const void *buf, UInt32 len)
 		return false;
 	SrmSend(port, buf, len, &err);
 	if (err) {
-		SrmClearErr(port);
-		LinkClose();
+		Fail(err);
 		return false;
 	}
 	return true;
