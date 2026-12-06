@@ -414,9 +414,8 @@ static void PlayMessageTone(void)
 	Err err;
 
 	if (!gTones) {
+		/* like PalmOne/Samples/_RingTone (RingTone.c:405-410): no TonesLibOpen */
 		if (SysLibFind(tonesLibName, &gTones) && SysLibLoad(tonesLibType, tonesLibCreator, &gTones))
-			gTones = 0;
-		else if (TonesLibOpen(gTones))
 			gTones = 0;
 	}
 	if (!gTones) {
@@ -433,7 +432,7 @@ static void PlayMessageTone(void)
 		return;
 	vibrate = loud ? p.soundOnVibrate : p.soundOffVibrate;
 	err = TonesLibPlayTone(gTones, p.tonePrefs.smsSoundPrefs.messageTone, 1, loud ? p.soundOnVolume : toneVolumeOff,
-	                       vibrate ? toneVibrateSMS : toneVibrateNone, false);
+	                       vibrate ? toneVibrateSMS : toneVibrateNone, true); /* blocking, as RingTone.c:227; non-blocking gave 0x9009 NotAllowed */
 	StrPrintF(gToneDiag + StrLen(gToneDiag), " t%x", err);
 	if (vibrate) {
 		/* CBA: also the vibrator directly, until we know whether a muted tone vibrates by itself */
@@ -911,8 +910,6 @@ UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 	RemSleepNotify(false);
 	ForgetAllAlerts();
 	MessageLed(false);
-	if (gTones)
-		TonesLibClose(gTones);
 	LinkClose();
 	FrmCloseAllForms();
 	StoreClose();
