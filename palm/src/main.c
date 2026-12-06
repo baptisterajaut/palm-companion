@@ -71,6 +71,7 @@ static MsgLine gLines[LINES_MAX];
 static UInt16 gLineCount, gTop;
 static UInt32 gReplyId;         /* newest notification of the thread that takes a reply, 0 if none */
 static Char gReplyApp[32], gReplyConv[64], gReplySender[64]; /* where a reply's local copy goes */
+static UInt32 gReplyThread;
 static Char gHeadName[64], gHeadApp[32];
 
 static void *GetObject(FormType *frm, UInt16 id)
@@ -621,6 +622,7 @@ static void BuildThread(FormType *frm)
 			gHadReply = true;
 		if (!gReplyId && (v.hdr->flags & NF_REPLY) && (v.hdr->flags & NF_ACTIVE) && !(v.hdr->flags & NF_MINE)) {
 			gReplyId = v.hdr->id;
+			gReplyThread = v.hdr->thread;
 			Copy(gReplyApp, v.app, sizeof(gReplyApp));
 			Copy(gReplyConv, v.conversation, sizeof(gReplyConv));
 			Copy(gReplySender, v.sender, sizeof(gReplySender));
@@ -921,7 +923,7 @@ static void Reply(FormType *frm)
 		FrmCustomAlert(InfoAlert, "Trop d'actions en attente du t\xe9l\xe9phone. Connectez-vous d'abord.", "", "");
 		return;
 	}
-	StoreAddEcho(gDb, gReplyApp, gReplyConv, gReplySender, NowUnix(), text);
+	StoreAddEcho(gDb, gReplyApp, gReplyConv, gReplySender, NowUnix(), gReplyThread, text);
 	FldDelete(fld, 0, FldGetTextLength(fld));
 	LayoutReply(frm, lineH, false);
 	ShowThreadText(frm, false, false);

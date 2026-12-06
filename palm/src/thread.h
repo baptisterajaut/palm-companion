@@ -1,5 +1,6 @@
-/* Conversation threads, computed from the history (store.h): one thread per app + conversation, or app + sender
- * when the notification has no conversation. UI only (it may use globals). */
+/* Conversation threads, computed from the history (store.h): one thread per conversation id from the phone
+ * (it survives title changes), else per app + conversation, or app + sender when the notification has no
+ * conversation. UI only (it may use globals). */
 #ifndef THREAD_H
 #define THREAD_H
 

@@ -1,13 +1,15 @@
 /* Conversation threads. See thread.h. */
 #include "thread.h"
 
-/* djb2 over app, NUL, conversation (or sender). CBA: a hash collision merges two threads; 32 bits makes it
- * unlikely at a few hundred threads. */
+/* The phone's conversation id; without one, djb2 over app, NUL, conversation (or sender). CBA: a hash
+ * collision merges two threads; 32 bits makes it unlikely at a few hundred threads. */
 UInt32 ThreadKey(const NotifView *v)
 {
 	UInt32 h = 5381;
 	const Char *s;
 
+	if (v->hdr->thread)
+		return v->hdr->thread;
 	for (s = v->app; *s; s++)
 		h = h * 33 + (UInt8)*s;
 	h = h * 33;

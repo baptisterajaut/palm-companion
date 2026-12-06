@@ -302,7 +302,7 @@ void pc_host_hello(void *host, const char *device)
 }
 
 void pc_host_notif(void *host, uint32_t id, const char *app, const char *conversation, const char *sender,
-                   uint32_t posted, uint8_t flags, const char *body)
+                   uint32_t posted, uint8_t flags, uint32_t thread, const char *body)
 {
 	Engine *e = host;
 	DmOpenRef db = OpenDb(e);
@@ -314,9 +314,9 @@ void pc_host_notif(void *host, uint32_t id, const char *app, const char *convers
 	 * CBA: always on; per-app or quiet hours later */
 	fresh = !mine && e->session.state == PC_SESSION_LIVE && StoreFind(db, id) == STORE_NONE;
 	if (mine)
-		StoreDropEcho(db, app, conversation, body);
+		StoreDropEcho(db, app, conversation, thread, body);
 	StorePut(db, &e->seen, id, app, conversation, sender, posted,
-	         (UInt8)(((flags & PC_NOTIF_REPLY) ? NF_REPLY : 0) | (mine ? NF_MINE : 0)), body);
+	         (UInt8)(((flags & PC_NOTIF_REPLY) ? NF_REPLY : 0) | (mine ? NF_MINE : 0)), thread, body);
 	CloseDb(e, db);
 	Changed(e);
 	if (fresh)

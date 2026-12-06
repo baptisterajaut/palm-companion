@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #define PC_MAX_LINE   1024 /* bytes on the wire, LF included */
-#define PC_MAX_FIELDS 8
+#define PC_MAX_FIELDS 10
 
 /* Parse results. Order matches the check order of the spec. */
 enum {

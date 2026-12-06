@@ -5,13 +5,24 @@
 #define DB_NAME  "PalmCompanion-Notif"
 #define DB_TYPE  'Noti'
 #define STORE_MAX 2000 /* CBA: history kept whole up to here, then the oldest goes; an archive if it ever matters */
+#define STORE_VERSION 1 /* record layout: 0 had no thread in NotifHdr */
+
 DmOpenRef StoreOpen(void)
 {
 	DmOpenRef db = DmOpenDatabaseByTypeCreator(DB_TYPE, appCreator, dmModeReadWrite);
+	LocalID id;
+	UInt16 card, version = 0;
 
-	if (db || DmCreateDatabase(0, DB_NAME, appCreator, DB_TYPE, false))
-		return db;
-	return DmOpenDatabaseByTypeCreator(DB_TYPE, appCreator, dmModeReadWrite);
+	if (!db && !DmCreateDatabase(0, DB_NAME, appCreator, DB_TYPE, false))
+		db = DmOpenDatabaseByTypeCreator(DB_TYPE, appCreator, dmModeReadWrite);
+	if (db && DmOpenDatabaseInfo(db, &id, NULL, NULL, &card, NULL) == errNone &&
+	    DmDatabaseInfo(card, id, NULL, NULL, &version, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) == errNone &&
+	    version != STORE_VERSION) {
+		StoreClear(db); /* CBA: no migration, the history is test data so far */
+		version = STORE_VERSION;
+		DmSetDatabaseInfo(card, id, NULL, NULL, &version, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+	}
+	return db;
 }
 
 UInt16 StoreCount(DmOpenRef db)
@@ -89,7 +100,7 @@ static void markSeen(StoreSeen *seen, UInt32 id)
 }
 
 void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const Char *conversation,
-              const Char *sender, UInt32 posted, UInt8 flags, const Char *body)
+              const Char *sender, UInt32 posted, UInt8 flags, UInt32 thread, const Char *body)
 {
 	UInt16 la = StrLen(app) + 1, lc = StrLen(conversation) + 1, ls = StrLen(sender) + 1, lb = StrLen(body) + 1;
 	UInt32 size = sizeof(NotifHdr) + la + lc + ls + lb, off;
@@ -129,6 +140,7 @@ void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const C
 		return; /* CBA: storage full drops the notification silently */
 	hdr.id = id;
 	hdr.posted = posted;
+	hdr.thread = thread;
 	if (flags & NF_MINE)
 		hdr.flags = (UInt8)(NF_MINE | NF_READ | (id ? NF_ACTIVE : 0));
 	else
@@ -205,12 +217,12 @@ void StoreClear(DmOpenRef db)
 }
 
 void StoreAddEcho(DmOpenRef db, const Char *app, const Char *conversation, const Char *sender, UInt32 posted,
-                  const Char *body)
+                  UInt32 thread, const Char *body)
 {
-	StorePut(db, NULL, 0, app, conversation, sender, posted, NF_MINE, body);
+	StorePut(db, NULL, 0, app, conversation, sender, posted, NF_MINE, thread, body);
 }
 
-void StoreDropEcho(DmOpenRef db, const Char *app, const Char *conversation, const Char *body)
+void StoreDropEcho(DmOpenRef db, const Char *app, const Char *conversation, UInt32 thread, const Char *body)
 {
 	UInt16 i;
 	NotifView v;
@@ -222,7 +234,8 @@ void StoreDropEcho(DmOpenRef db, const Char *app, const Char *conversation, cons
 		if (!h)
 			continue;
 		same = v.hdr->id == 0 && (v.hdr->flags & NF_MINE) && StrCompare(v.body, body) == 0 &&
-		       StrCompare(v.app, app) == 0 && StrCompare(v.conversation, conversation) == 0;
+		       (thread ? v.hdr->thread == thread
+		               : StrCompare(v.app, app) == 0 && StrCompare(v.conversation, conversation) == 0);
 		MemHandleUnlock(h);
 		if (same) {
 			DmRemoveRecord(db, i);

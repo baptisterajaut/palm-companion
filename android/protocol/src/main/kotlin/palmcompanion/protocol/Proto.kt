@@ -6,7 +6,7 @@ package palmcompanion.protocol
  */
 object Proto {
     const val MAX_LINE = 1024 // bytes on the wire, LF included
-    const val MAX_FIELDS = 8
+    const val MAX_FIELDS = 10
 
     /** Parse outcome; [code] matches vectors.txt. */
     sealed class Result {
@@ -19,7 +19,7 @@ object Proto {
 
     /** Field count including the type, per message type. Unknown types are accepted as-is. */
     val ARITY: Map<String, Int> = mapOf(
-        "HELLO" to 4, "TIME" to 3, "NOTIF" to 8, "NOTIF_DEL" to 2, "REPLY" to 4,
+        "HELLO" to 4, "TIME" to 3, "NOTIF" to 9, "NOTIF_DEL" to 2, "REPLY" to 4,
         "DISMISS" to 3, "CALL" to 4, "CALL_ACT" to 3, "ACK" to 2, "STATE_END" to 1,
     )
 

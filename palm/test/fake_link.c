@@ -12,16 +12,18 @@
 #define T "1796560000" /* 2026-12-06, phone clock */
 
 static const Char script[] =
-	"HELLO\t1\tFake phone\t0\n"
+	"HELLO\t2\tFake phone\t0\n"
 	"TIME\t" T "\t60\n"
-	"NOTIF\t105\tSignal\tFamille\tMaman\t1796559900\tr\tTu viens dimanche ? On fait une raclette, apporte du vin "
+	"NOTIF\t105\tSignal\tFamille\tMaman\t1796559900\tr\t77\tTu viens dimanche ? On fait une raclette, apporte du vin "
 	"s'il te pla\xeet. Et du fromage, ton p\xe8re a encore oubli\xe9.\n"
-	"NOTIF\t103\tGmail\t\tLa Poste\t1796556000\t\tVotre colis est en route.\n"
-	"NOTIF\t200\tSMS\t\tL\xe9o\t1796559990\tr\tTu as vu le match\\n hier ?\n"
+	"NOTIF\t103\tGmail\t\tLa Poste\t1796556000\t\t0\tVotre colis est en route.\n"
+	"NOTIF\t200\tSMS\t\tL\xe9o\t1796559990\tr\t0\tTu as vu le match\\n hier ?\n"
 	"STATE_END\n"
-	"NOTIF\t201\tWhatsApp\tFoot du jeudi\tKarim\t1796559995\tr\tQui ram\xe8ne le ballon ?\n"
-	"NOTIF\t202\tSignal\tFamille\tPapa\t1796559998\tr\tJe ram\xe8ne le pain.\n"
-	"NOTIF\t203\tSignal\tFamille\tAlex\t1796559999\tm\tParfait, j'arrive vers midi avec le fromage.\n"
+	"NOTIF\t201\tWhatsApp\tFoot du jeudi\tKarim\t1796559995\tr\t88\tQui ram\xe8ne le ballon ?\n"
+	"NOTIF\t202\tSignal\tFamille\tPapa\t1796559998\tr\t77\tJe ram\xe8ne le pain.\n"
+	"NOTIF\t203\tSignal\tFamille\tAlex\t1796559999\tm\t77\tParfait, j'arrive vers midi avec le fromage.\n"
+	/* same conversation (thread 77) under another title: stays in the Famille thread */
+	"NOTIF\t204\tSignal\tPapa vous a cit\xe9\tPapa\t1796560000\tr\t77\tOui viens !\n"
 	"NOTIF_DEL\t103\n";
 
 #define ftrFakePos 1 /* Feature (appCreator, 1): script position */

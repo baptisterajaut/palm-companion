@@ -1,4 +1,4 @@
-# Palm Companion protocol — v1
+# Palm Companion protocol — v2
 
 Line-based text protocol between the Android companion app ("phone") and the Palm app ("Palm").
 `vectors.txt` is the executable part of this spec: both implementations must pass it.
@@ -26,7 +26,7 @@ The same line format travels over two transports.
 - One message per line. A line ends with LF (`0x0A`). No CR.
 - A line is at most **1024 bytes including the LF** (1023 bytes of content).
 - An empty line is a keepalive: ignored.
-- Fields are separated by TAB (`0x09`). Field 0 is the message type. At most **8 fields** per line.
+- Fields are separated by TAB (`0x09`). Field 0 is the message type. At most **10 fields** per line.
 - Inside a field, exactly four bytes are escaped with a backslash:
 
 | Byte | Escaped as |
@@ -47,7 +47,7 @@ Checked in this order; the first that applies is reported. The receiver drops th
 | `empty` | zero-length line (keepalive, not really an error: ignore silently) |
 | `too_long` | content longer than 1023 bytes |
 | `bad_byte` | contains `0x00` or a raw CR |
-| `too_many_fields` | more than 8 fields |
+| `too_many_fields` | more than 10 fields |
 | `bad_escape` | backslash not followed by one of `\ t n r` |
 | `bad_type` | field 0 empty or not only `A`–`Z` and `_` |
 | `arity` | known type with the wrong number of fields |
@@ -69,9 +69,9 @@ Field counts include the type.
 
 | Type | Fields | Dir | Meaning |
 | --- | --- | --- | --- |
-| `HELLO` | `version:uint` `device:text` `last_event:uint` | both | opens a session. `version` = 1. `last_event` is reserved for v2 history catch-up: send `0`, ignore on receipt. |
+| `HELLO` | `version:uint` `device:text` `last_event:uint` | both | opens a session. `version` = 2 (2 added `NOTIF`'s `thread`). `last_event` is reserved for v2 history catch-up: send `0`, ignore on receipt. |
 | `TIME` | `now:time` `tz_offset_min:int` | phone → Palm | phone clock and its UTC offset in minutes |
-| `NOTIF` | `id:uint` `app:text` `conversation:text` `sender:text` `posted:time` `flags:text` `body:text` | phone → Palm | create or replace notification `id`. `flags` holds letters: `r` = quick reply possible, `m` = the phone owner's own message (a reply, shown as sent, never alerts). Unknown letters are ignored. |
+| `NOTIF` | `id:uint` `app:text` `conversation:text` `sender:text` `posted:time` `flags:text` `thread:uint` `body:text` | phone → Palm | create or replace notification `id`. `flags` holds letters: `r` = quick reply possible, `m` = the phone owner's own message (a reply, shown as sent, never alerts). Unknown letters are ignored. `thread`: the conversation's stable id (an opaque hash; the title may change, the id does not), `0` if the phone has none: the Palm then groups by app and conversation (or sender). |
 | `NOTIF_DEL` | `id:uint` | phone → Palm | notification gone from the phone |
 | `REPLY` | `seq:uint` `id:uint` `body:text` | Palm → phone | quick reply to notification `id` |
 | `DISMISS` | `seq:uint` `id:uint` | Palm → phone | dismiss notification `id` on the phone |

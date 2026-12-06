@@ -15,6 +15,7 @@ data class Notif(
     val canReply: Boolean,
     val body: String,
     val mine: Boolean = false, // the phone owner's own message (a reply), NOTIF flag "m"
+    val thread: Long = 0, // stable conversation id (NOTIF thread), 0 = none: the Palm groups by app and conversation
 )
 
 /**

@@ -126,7 +126,7 @@ void pc_session_start(pc_session *s, const char *device)
 
 	s->state = PC_SESSION_HELLO;
 	f[0] = "HELLO";
-	f[1] = "1";
+	f[1] = "2"; /* protocol version (PROTOCOL.md) */
 	f[2] = device;
 	f[3] = "0";
 	send_fields(s, f, 4);
@@ -141,7 +141,7 @@ void pc_session_line(pc_session *s, char *line, uint16_t len)
 {
 	pc_msg m;
 	const char *t;
-	uint32_t u, u2;
+	uint32_t u, u2, u3;
 	int32_t i;
 	uint8_t n;
 
@@ -154,7 +154,7 @@ void pc_session_line(pc_session *s, char *line, uint16_t len)
 	if (s->state == PC_SESSION_HELLO) {
 		if (!str_eq(t, "HELLO"))
 			return;
-		if (!pc_parse_uint(m.field[1], &u) || u != 1) {
+		if (!pc_parse_uint(m.field[1], &u) || u != 2) {
 			s->state = PC_SESSION_OFF;
 			pc_host_close(s->host, "Version du protocole incompatible");
 			return;
@@ -169,14 +169,14 @@ void pc_session_line(pc_session *s, char *line, uint16_t len)
 			got_time(s, u);
 		}
 	} else if (str_eq(t, "NOTIF")) {
-		if (pc_parse_uint(m.field[1], &u) && pc_parse_uint(m.field[5], &u2)) {
+		if (pc_parse_uint(m.field[1], &u) && pc_parse_uint(m.field[5], &u2) && pc_parse_uint(m.field[7], &u3)) {
 			uint8_t flags = 0;
 			for (t = m.field[6]; *t; t++)
 				if (*t == 'r')
 					flags |= PC_NOTIF_REPLY;
 				else if (*t == 'm')
 					flags |= PC_NOTIF_MINE;
-			pc_host_notif(s->host, u, m.field[2], m.field[3], m.field[4], u2, flags, m.field[7]);
+			pc_host_notif(s->host, u, m.field[2], m.field[3], m.field[4], u2, flags, u3, m.field[8]);
 		}
 	} else if (str_eq(t, "NOTIF_DEL")) {
 		if (pc_parse_uint(m.field[1], &u))

@@ -1,5 +1,6 @@
 """Writes a PalmCompanion-Notif PDB with sample notifications, to check the app's screens in the
-emulator without Bluetooth. Record layout: src/store.h (NotifHdr, then 4 NUL-terminated cp1252 strings).
+emulator without Bluetooth. Record layout: src/store.h (NotifHdr, then 4 NUL-terminated cp1252 strings),
+database version STORE_VERSION (src/store.c).
 
 Usage: python3 -I notif_fixture.py <out.pdb>
 Install it before the app has created its own database (the emulator will not overwrite a database).
@@ -23,8 +24,12 @@ SAMPLES = [  # id, app, conversation, sender, age (s), flags, body; newest first
 ]
 
 
+THREADS = {"Famille": 77}  # conversation -> the phone's thread id (fake_link.c uses the same); others 0
+STORE_VERSION = 1
+
+
 def record(nid, app, conv, sender, age, flags, body):
-    hdr = struct.pack(">IIBB", nid, now - age, flags, 0)
+    hdr = struct.pack(">IIIBB", nid, now - age, THREADS.get(conv, 0), flags, 0)
     return hdr + b"".join(s.encode("cp1252") + b"\0" for s in (app, conv, sender, body))
 
 
@@ -33,7 +38,7 @@ def main():
         sys.exit(__doc__)
     recs = [record(*s) for s in SAMPLES]
     t = now + PALM_EPOCH
-    head = struct.pack(">32sHHIIIIII4s4sIIH", b"PalmCompanion-Notif", 0, 0, t, t, 0, 0, 0, 0,
+    head = struct.pack(">32sHHIIIIII4s4sIIH", b"PalmCompanion-Notif", 0, STORE_VERSION, t, t, 0, 0, 0, 0,
                        b"Noti", b"PaPa", len(recs) + 1, 0, len(recs))
     off = len(head) + 8 * len(recs) + 2
     index = b""

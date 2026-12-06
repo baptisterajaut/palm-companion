@@ -25,6 +25,7 @@ typedef struct {
 typedef struct {
 	UInt32 id;
 	UInt32 posted; /* Unix time, UTC */
+	UInt32 thread; /* the phone's conversation id, 0 if none (thread.h) */
 	UInt8 flags;   /* NF_* */
 	UInt8 pad;
 } NotifHdr;
@@ -35,7 +36,8 @@ typedef struct {
 	const Char *app, *conversation, *sender, *body;
 } NotifView;
 
-/* Opens the history read-write, creating it if needed. NULL on failure. Close with DmCloseDatabase. */
+/* Opens the history read-write, creating it if needed; a history in an older record layout is emptied (the
+ * phone resends what is still active). NULL on failure. Close with DmCloseDatabase. */
 DmOpenRef StoreOpen(void);
 UInt16 StoreCount(DmOpenRef db);
 UInt16 StoreFind(DmOpenRef db, UInt32 id); /* index, or STORE_NONE */
@@ -48,12 +50,13 @@ MemHandle StoreCopy(DmOpenRef db, UInt16 index);
 
 /* flags: NF_REPLY, NF_MINE. */
 void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const Char *conversation,
-              const Char *sender, UInt32 posted, UInt8 flags, const Char *body);
+              const Char *sender, UInt32 posted, UInt8 flags, UInt32 thread, const Char *body);
 /* A reply sent from the Palm, kept with id 0 in the thread of app/conversation/sender. */
 void StoreAddEcho(DmOpenRef db, const Char *app, const Char *conversation, const Char *sender, UInt32 posted,
-                  const Char *body);
-/* The phone echoed a reply (NOTIF flag "m"): drops the Palm's own copy of it in that conversation. */
-void StoreDropEcho(DmOpenRef db, const Char *app, const Char *conversation, const Char *body);
+                  UInt32 thread, const Char *body);
+/* The phone echoed a reply (NOTIF flag "m"): drops the Palm's own copy of it in that conversation (thread, or
+ * app and conversation if 0). */
+void StoreDropEcho(DmOpenRef db, const Char *app, const Char *conversation, UInt32 thread, const Char *body);
 void StoreSetFlag(DmOpenRef db, UInt32 id, UInt8 flag, Boolean on);
 void StoreSetFlagAt(DmOpenRef db, UInt16 index, UInt8 flag, Boolean on);
 /* Deletes every notification. */

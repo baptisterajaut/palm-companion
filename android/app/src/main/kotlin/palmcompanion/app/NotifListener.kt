@@ -64,6 +64,7 @@ class NotifListener : NotificationListenerService() {
         val title = x.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
         @Suppress("DEPRECATION") // the typed overload needs API 33+, which minSdk is; kept simple
         val messages = x.getParcelableArray(Notification.EXTRA_MESSAGES)
+        val thread = threadId(sbn, messages != null)
         if (messages != null) {
             val conversation = x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString() ?: title
             val list = Notification.MessagingStyle.Message.getMessagesFromBundleArray(messages)
@@ -75,13 +76,33 @@ class NotifListener : NotificationListenerService() {
                 // text's hashCode may cover its spans, not stable across processes.
                 "${m.timestamp}/${(sender + "\u0000" + m.text?.toString()).hashCode()}" to
                     Notif(app, conversation, sender, m.timestamp / 1000, canReply, m.text?.toString() ?: "",
-                        mine = m.senderPerson == null)
+                        mine = m.senderPerson == null, thread = thread)
             }
         }
         val body = (x.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: x.getCharSequence(Notification.EXTRA_TEXT))
             ?.toString() ?: ""
         if (title.isEmpty() && body.isEmpty()) return emptyList()
-        return listOf("" to Notif(app, "", title, sbn.postTime / 1000, canReply, body))
+        return listOf("" to Notif(app, "", title, sbn.postTime / 1000, canReply, body, thread = thread))
+    }
+
+    private val threadSourceLogged = HashSet<String>()
+
+    /**
+     * A conversation id that survives title changes (mentions, "X vous a cité", message counts), hashed so no
+     * chat id leaves the phone: the conversation shortcut (Android's standard for messaging apps), else, for a
+     * messaging notification, its tag and id (one notification per chat). 0: the Palm groups by title.
+     */
+    private fun threadId(sbn: StatusBarNotification, messaging: Boolean): Long {
+        val shortcut = sbn.notification.shortcutId
+        val (source, id) = when {
+            shortcut != null -> "shortcut" to "s:$shortcut"
+            messaging -> "tag" to "t:${sbn.tag}:${sbn.id}"
+            else -> "titre" to null
+        }
+        if (threadSourceLogged.add(sbn.packageName)) Hub.log("threads of ${sbn.packageName}: $source")
+        if (id == null) return 0
+        val h = (sbn.packageName + "\u0000" + id).hashCode().toLong() and 0xFFFFFFFFL
+        return if (h == 0L) 1 else h
     }
 
     private fun replyAction(n: Notification): Notification.Action? =

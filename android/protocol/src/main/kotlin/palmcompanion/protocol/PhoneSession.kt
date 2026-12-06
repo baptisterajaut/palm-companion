@@ -58,9 +58,9 @@ class PhoneSession(private val host: Host) {
 
     private fun hello(f: List<ByteArray>) {
         val version = uint(f[1])
-        if (version != 1L) return host.close("Palm speaks protocol version ${PalmText.decode(f[1])}, phone speaks 1")
+        if (version != VERSION) return host.close("Palm speaks protocol version ${PalmText.decode(f[1])}, phone speaks $VERSION")
         open = true
-        send(listOf("HELLO", "1", "Android", "0"))
+        send(listOf("HELLO", VERSION.toString(), "Android", "0"))
         send(listOf("TIME", host.nowSeconds().toString(), host.tzOffsetMinutes().toString()))
         for ((id, n) in host.activeNotifs()) sendBytes(notifLine(id, n))
         // CBA: no CALL in the dump until phase 5 (calls)
@@ -87,6 +87,9 @@ class PhoneSession(private val host: Host) {
     }
 
     companion object {
+        /** PROTOCOL.md: 2 added NOTIF's thread field. */
+        const val VERSION = 2L
+
         /** Cap on app, conversation and sender, so the body keeps most of the line. */
         const val SHORT_FIELD = 96
 
@@ -99,6 +102,7 @@ class PhoneSession(private val host: Host) {
                 PalmText.truncate(PalmText.encode(n.sender), SHORT_FIELD),
                 PalmText.encode(n.posted.toString()),
                 PalmText.encode((if (n.canReply) "r" else "") + (if (n.mine) "m" else "")),
+                PalmText.encode(n.thread.toString()),
             )
             val room = Proto.MAX_LINE - 1 - head.sumOf { PalmText.wireSize(it) } - head.size // tabs
             return head + PalmText.truncate(PalmText.encode(n.body), room)

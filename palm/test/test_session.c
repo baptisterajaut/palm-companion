@@ -40,11 +40,11 @@ void pc_host_time(void *host, uint32_t now, int32_t tz)
 }
 
 void pc_host_notif(void *host, uint32_t id, const char *app, const char *conv, const char *sender, uint32_t posted,
-                   uint8_t flags, const char *body)
+                   uint8_t flags, uint32_t thread, const char *body)
 {
 	char b[2048];
-	sprintf(b, "notif %lu %s|%s|%s|%lu|%d|%s", (unsigned long)id, app, conv, sender, (unsigned long)posted,
-	        flags, body);
+	sprintf(b, "notif %lu %s|%s|%s|%lu|%d|%lu|%s", (unsigned long)id, app, conv, sender, (unsigned long)posted,
+	        flags, (unsigned long)thread, body);
 	CHECK(host != NULL);
 	rec(b);
 }
@@ -116,20 +116,21 @@ static void test_handshake_and_dump(void)
 	pc_session_init(&s, &sv, &s);
 	reset();
 	pc_session_start(&s, "Treo 650");
-	feed(&s, "NOTIF\t1\tA\t\tB\t5\t\tearly"); /* before the phone's HELLO: ignored */
-	feed(&s, "HELLO\t1\tAndroid\t0");
+	feed(&s, "NOTIF\t1\tA\t\tB\t5\t\t0\tearly"); /* before the phone's HELLO: ignored */
+	feed(&s, "HELLO\t2\tAndroid\t0");
 	feed(&s, "TIME\t1700000000\t60");
-	feed(&s, "NOTIF\t7\tSignal\tFamille\tMaman\t1699999999\tr\tCoucou\\tça va ?");
-	feed(&s, "NOTIF\t8\tMail\t\tBob\t1699999000\tx\tHi");
+	feed(&s, "NOTIF\t7\tSignal\tFamille\tMaman\t1699999999\tr\t4000000000\tCoucou\\tça va ?");
+	feed(&s, "NOTIF\t8\tMail\t\tBob\t1699999000\tx\t0\tHi");
+	feed(&s, "NOTIF\t9\tMail\t\tBob\t1699999000\t\tnope\tHi"); /* bad thread: dropped */
 	feed(&s, "STATE_END");
 	feed(&s, "NOTIF_DEL\t8");
 	feed(&s, "CALL\tring\tMaman\t0600");
 	feed(&s, "garbage\there");
 	CHECK(strcmp(log_,
-	             "> HELLO\t1\tTreo 650\t0\n" "hello Android\n"
+	             "> HELLO\t2\tTreo 650\t0\n" "hello Android\n"
 	             "time 1700000000 60\n"
-	             "notif 7 Signal|Famille|Maman|1699999999|1|Coucou\tça va ?\n"
-	             "notif 8 Mail||Bob|1699999000|0|Hi\n"
+	             "notif 7 Signal|Famille|Maman|1699999999|1|4000000000|Coucou\tça va ?\n"
+	             "notif 8 Mail||Bob|1699999000|0|0|Hi\n"
 	             "dump_end\n"
 	             "del 8\n"
 	             "call ring|Maman|0600\n") == 0);
@@ -146,9 +147,9 @@ static void test_bad_version(void)
 	pc_session_init(&s, &sv, &s);
 	reset();
 	pc_session_start(&s, "T");
-	feed(&s, "HELLO\t2\tAndroid\t0");
+	feed(&s, "HELLO\t1\tAndroid\t0");
 	feed(&s, "TIME\t5\t0");
-	CHECK(strcmp(log_, "> HELLO\t1\tT\t0\nclose Version du protocole incompatible\n") == 0);
+	CHECK(strcmp(log_, "> HELLO\t2\tT\t0\nclose Version du protocole incompatible\n") == 0);
 	CHECK(s.state == PC_SESSION_OFF);
 }
 
@@ -165,7 +166,7 @@ static void test_actions_queue_and_resend(void)
 	CHECK(pc_session_reply(&s, 7, "Oui\tbien"));
 	CHECK(sv.count == 1 && sv.queue[0].seq == 0);
 	pc_session_start(&s, "T");
-	feed(&s, "HELLO\t1\tAndroid\t0");
+	feed(&s, "HELLO\t2\tAndroid\t0");
 	feed(&s, "TIME\t1000\t0");
 	CHECK(sv.queue[0].seq == 1001);
 	CHECK(pc_session_dismiss(&s, 9)); /* during the dump: queued, sent with the rest at STATE_END */
@@ -186,11 +187,11 @@ static void test_actions_queue_and_resend(void)
 	CHECK(pc_session_reply(&s, 7, "encore") && sv.queue[2].seq == 1004);
 	reset();
 	pc_session_start(&s, "T");
-	feed(&s, "HELLO\t1\tAndroid\t0");
+	feed(&s, "HELLO\t2\tAndroid\t0");
 	feed(&s, "TIME\t99\t0"); /* counter kept: a later TIME does not move it */
 	feed(&s, "STATE_END");
 	CHECK(strcmp(log_,
-	             "> HELLO\t1\tT\t0\nhello Android\ntime 99 0\ndump_end\n"
+	             "> HELLO\t2\tT\t0\nhello Android\ntime 99 0\ndump_end\n"
 	             "> REPLY\t1001\t7\tOui\\tbien\n> CALL_ACT\t1003\tanswer\n> REPLY\t1004\t7\tencore\n") == 0);
 
 	/* queue full: refused */
@@ -211,7 +212,7 @@ static void test_reply_cut(void)
 	memset(big, '\\', sizeof(big) - 1); /* worst case: every byte escaped */
 	big[sizeof(big) - 1] = 0;
 	pc_session_start(&s, "T");
-	feed(&s, "HELLO\t1\tAndroid\t0");
+	feed(&s, "HELLO\t2\tAndroid\t0");
 	feed(&s, "TIME\t4000000000\t0");
 	feed(&s, "STATE_END");
 	reset();

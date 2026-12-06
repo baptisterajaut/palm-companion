@@ -8,7 +8,7 @@ static const struct {
 	char type[10];
 	uint8_t count;
 } arity[] = {
-	{"HELLO", 4}, {"TIME", 3}, {"NOTIF", 8}, {"NOTIF_DEL", 2}, {"REPLY", 4},
+	{"HELLO", 4}, {"TIME", 3}, {"NOTIF", 9}, {"NOTIF_DEL", 2}, {"REPLY", 4},
 	{"DISMISS", 3}, {"CALL", 4}, {"CALL_ACT", 3}, {"ACK", 2}, {"STATE_END", 1}
 };
 
