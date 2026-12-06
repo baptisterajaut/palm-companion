@@ -408,7 +408,7 @@ static void PlayMessageTone(void)
 {
 	SoundPreference p;
 	UInt32 ring = hsAttrRingSwitchLoud;
-	UInt16 state = kIndicatorAlertSMS;
+	Boolean loud;
 
 	/* like PalmOne/Samples/_RingTone (RingTone.c:405-410): no TonesLibOpen */
 	if (!gTones && SysLibFind(tonesLibName, &gTones) && SysLibLoad(tonesLibType, tonesLibCreator, &gTones))
@@ -416,12 +416,11 @@ static void PlayMessageTone(void)
 	if (!gTones || TonesLibGetSoundPrefs(gTones, soundPrefTypeSMS, &p) || !p.tonePrefs.smsSoundPrefs.msgAlert)
 		return;
 	HsAttrGet(hsAttrRingSwitch, 0, &ring);
-	if (ring == hsAttrRingSwitchLoud)
-		/* blocking, as RingTone.c:227: non-blocking was refused (0x9009 tonesLibErrNotAllowed) */
-		TonesLibPlayTone(gTones, p.tonePrefs.smsSoundPrefs.messageTone, 1, p.soundOnVolume,
-		                 p.soundOnVibrate ? toneVibrateSMS : toneVibrateNone, true);
-	else if (p.soundOffVibrate)
-		HsIndicatorState(2, kIndicatorTypeVibrator, &state); /* silent: no muted tone, just the vibrator */
+	loud = ring == hsAttrRingSwitchLoud;
+	/* Silent: the tone at volume off still vibrates with the gentle SMS pattern; HsIndicatorState's vibrator uses
+	 * the strong calendar pattern. Blocking, as RingTone.c:227: non-blocking was refused (0x9009 NotAllowed). */
+	TonesLibPlayTone(gTones, p.tonePrefs.smsSoundPrefs.messageTone, 1, loud ? p.soundOnVolume : toneVolumeOff,
+	                 (loud ? p.soundOnVibrate : p.soundOffVibrate) ? toneVibrateSMS : toneVibrateNone, true);
 }
 
 /* LED on as for a new SMS until the screen comes back (HsExt.h:572). */
