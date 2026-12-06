@@ -120,4 +120,52 @@ class NotifStoreTest {
         assertEquals(emptyList(), st.remove("k1"))
         assertEquals(104, st.nextId)
     }
+
+    private val m1 = Notif("WhatsApp", "Famille", "Maman", 1_700_000_000, true, "Tu viens dîner ?\tligne\n2")
+    private val m2 = Notif("WhatsApp", "Famille", "Papa", 1_700_000_060, true, "Oui")
+    private val mail = Notif("Gmail", "", "Banque", 1_700_000_100, false, "x".repeat(70_000)) // past writeUTF's cap
+    private val waKey = "0|com.whatsapp|1|null|10123"
+    private val mailKey = "0|com.google.android.gm|7|tag|10456"
+
+    private fun filled() = NotifStore(1000).apply {
+        update(waKey, listOf("t1/Maman/1" to m1, "t2/Papa/2" to m2))
+        update(mailKey, listOf("" to mail))
+    }
+
+    @Test
+    fun exportImportKeepsIds() {
+        val before = filled()
+        val after = NotifStore.import(before.export())
+        assertEquals(before.nextId, after.nextId)
+        assertEquals(before.snapshot(), after.snapshot())
+        assertEquals(listOf(1000L, 1001L, 1002L), after.snapshot().map { it.first })
+        assertEquals(waKey, after.keyOf(1001))
+        assertEquals(mailKey, after.keyOf(1002))
+    }
+
+    @Test
+    fun itemStillActiveAfterRestartKeepsItsId() {
+        val after = NotifStore.import(filled().export())
+        // The listener re-posts the notification: same items, same content.
+        assertEquals(emptyList(), after.update(waKey, listOf("t1/Maman/1" to m1, "t2/Papa/2" to m2)))
+        // A changed item keeps its id; a new one gets the next id, never a reused one.
+        val edited = m2.copy(body = "Oui, j'arrive")
+        val m3 = m1.copy(body = "Super")
+        assertEquals(
+            listOf(1001L to edited, 1003L to m3),
+            after.update(waKey, listOf("t1/Maman/1" to m1, "t2/Papa/2" to edited, "t3/Maman/3" to m3)),
+        )
+    }
+
+    @Test
+    fun goneNotificationsArePruned() {
+        val store = NotifStore.import(filled().export())
+        assertEquals(listOf(1000L, 1001L), store.prune(setOf(mailKey, "0|other|3|null|1")))
+        assertNull(store.keyOf(1000))
+        assertNull(store.keyOf(1001))
+        assertEquals(mailKey, store.keyOf(1002))
+        val reloaded = NotifStore.import(store.export())
+        assertEquals(listOf(1002L), reloaded.snapshot().map { it.first })
+        assertTrue(reloaded.prune(setOf(mailKey)).isEmpty())
+    }
 }

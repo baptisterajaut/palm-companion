@@ -17,8 +17,11 @@ class NotifListener : NotificationListenerService() {
         Hub.init(this)
         Hub.listener = this
         Hub.log("notification listener connected")
-        // Notifications already on screen when we (re)start.
-        activeNotifications?.forEach { onNotificationPosted(it) }
+        // Notifications already on screen when we (re)start: they keep their stored ids.
+        val active = activeNotifications ?: return
+        active.forEach { onNotificationPosted(it) }
+        // Then forget those removed while we were not listening (app restart, rebind).
+        Hub.prune(active.mapTo(HashSet()) { it.key })
     }
 
     override fun onListenerDisconnected() {
@@ -68,7 +71,8 @@ class NotifListener : NotificationListenerService() {
             val self = x.getParcelable(Notification.EXTRA_MESSAGING_PERSON, Person::class.java)?.name?.toString() ?: ""
             return list.map { m ->
                 val sender = m.senderPerson?.name?.toString() ?: self
-                "${m.timestamp}/$sender/${m.text.hashCode()}" to
+                // toString(): a Spanned text's hashCode may cover its spans, not stable across processes.
+                "${m.timestamp}/$sender/${m.text?.toString().hashCode()}" to
                     Notif(app, conversation, sender, m.timestamp / 1000, canReply, m.text?.toString() ?: "")
             }
         }

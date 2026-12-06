@@ -1,5 +1,11 @@
 package palmcompanion.protocol
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+
 /** One notification item as the Palm sees it (one NOTIF line). Strings are Android text, not yet converted. */
 data class Notif(
     val app: String,
@@ -13,7 +19,8 @@ data class Notif(
 /**
  * Maps Android notifications to Palm ids. One Android notification (its key) can hold several items:
  * a messaging notification gives one item per message, so the Palm keeps each message in its history.
- * Items are keyed by (notification key, item key); an item keeps its id for as long as its notification lives.
+ * Items are keyed by (notification key, item key); an item keeps its id for as long as its notification lives,
+ * across app restarts too when the caller persists [export] and restores it with [import].
  * Not thread-safe: the caller serialises access.
  */
 class NotifStore(nextId: Long) {
@@ -56,9 +63,69 @@ class NotifStore(nextId: Long) {
         return entries.values.map { keyById.remove(it.id); it.id }
     }
 
+    /**
+     * Drops every notification whose key is not in [activeKeys] (the phone's full list of active notifications):
+     * after a restart, the ones removed while the app was not running. Returns the ids to delete on the Palm.
+     */
+    fun prune(activeKeys: Set<String>): List<Long> =
+        byKey.keys.filter { it !in activeKeys }.flatMap { remove(it) }
+
     /** The Android notification key behind Palm id [id], if still active. */
     fun keyOf(id: Long): String? = keyById[id]
 
     /** Every active item, oldest notification first. */
     fun snapshot(): List<Pair<Long, Notif>> = byKey.values.flatMap { m -> m.values.map { it.id to it.notif } }
+
+    /** The whole store ([nextId] and every item with its content), for the caller to persist. */
+    fun export(): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).run {
+            writeLong(nextId)
+            writeInt(byKey.size)
+            for ((key, entries) in byKey) {
+                writeStr(key)
+                writeInt(entries.size)
+                for ((itemKey, e) in entries) {
+                    writeStr(itemKey)
+                    writeLong(e.id)
+                    with(e.notif) {
+                        writeStr(app); writeStr(conversation); writeStr(sender)
+                        writeLong(posted); writeBoolean(canReply); writeStr(body)
+                    }
+                }
+            }
+        }
+        return bytes.toByteArray()
+    }
+
+    companion object {
+        /** Restores a store from [export]'s output. Throws on truncated or corrupt data. */
+        fun import(data: ByteArray): NotifStore = DataInputStream(ByteArrayInputStream(data)).run {
+            val store = NotifStore(readLong())
+            repeat(readInt()) {
+                val key = readStr()
+                val entries = store.byKey.getOrPut(key) { LinkedHashMap() }
+                repeat(readInt()) {
+                    val itemKey = readStr()
+                    val id = readLong()
+                    entries[itemKey] = Entry(id, Notif(readStr(), readStr(), readStr(), readLong(), readBoolean(), readStr()))
+                    store.keyById[id] = key
+                }
+            }
+            store
+        }
+
+        // Length-prefixed UTF-8: writeUTF caps strings at 64 KB, a long e-mail body can exceed it.
+        private fun DataOutputStream.writeStr(s: String) {
+            val b = s.toByteArray()
+            writeInt(b.size)
+            write(b)
+        }
+
+        private fun DataInputStream.readStr(): String {
+            val n = readInt()
+            if (n !in 0..available()) throw IOException("corrupt store") // not an out-of-memory crash loop
+            return String(ByteArray(n).also { readFully(it) })
+        }
+    }
 }
