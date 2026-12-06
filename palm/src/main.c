@@ -126,7 +126,8 @@ static void DrawTitleRight(const Char *s)
  * Measured on the Treo 650 (2026-12-06): up/down come as vchrPageUp/vchrPageDown (0x0B/0x0C) with
  * commandKeyMask and keyCode 0x0B/0x0C. PalmOne's NavDirectionPressed misses them: that keyCode has bits it takes
  * for palmOne nav bits, so it classifies the event as a palmOne one and then finds no direction (the trap
- * palmOneNavigator.h:106-117 describes for the Treo 600). So the chars are tested first. */
+ * palmOneNavigator.h:106-117 describes for the Treo 600). So the chars are tested first. Left/right come as
+ * vchrRockerLeft/Right (0x134/0x135), commandKeyMask. */
 
 static Boolean KeyUp(EventType *e)
 {
@@ -147,6 +148,13 @@ static Boolean KeyLeft(EventType *e)
 	WChar c = e->data.keyDown.chr;
 
 	return c == vchrRockerLeft || c == chrLeftArrow || NavDirectionPressed(e, Left);
+}
+
+static Boolean KeyRight(EventType *e)
+{
+	WChar c = e->data.keyDown.chr;
+
+	return c == vchrRockerRight || c == chrRightArrow || NavDirectionPressed(e, Right);
 }
 
 static Boolean KeyCenter(EventType *e)
@@ -832,7 +840,7 @@ static Boolean MainHandleEvent(EventType *e)
 		LstDrawList(lst);
 		return false;
 	case keyDownEvent:
-		if (KeyCenter(e)) {
+		if (KeyCenter(e) || KeyRight(e)) { /* right opens, as left goes back */
 			OpenSelected(frm);
 			return true;
 		}
