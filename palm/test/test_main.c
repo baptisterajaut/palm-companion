@@ -6,6 +6,7 @@ int check_run = 0;
 int check_failed = 0;
 
 void test_proto(const char *vectors);
+void test_session(void);
 
 int main(int argc, char **argv)
 {
@@ -14,6 +15,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	test_proto(argv[1]);
+	test_session();
 	printf("%d checks, %d failed\n", check_run, check_failed);
 	return check_failed ? 1 : 0;
 }
