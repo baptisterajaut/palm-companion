@@ -937,8 +937,10 @@ static void Reply(FormType *frm)
 
 /* ---- thread actions ---- */
 
-/* Dismisses, on the phone, every notification of the thread still there. */
-static Boolean DismissThread(UInt32 key)
+/* Deletes the thread: its notifications still on the phone are dismissed there, then it leaves the Palm, draft
+ * included. Nothing is deleted if the phone's action queue is full.
+ * CBA: if the Palm reconnects before the dismissals reach the phone, its state dump brings the thread back. */
+static Boolean DeleteThread(UInt32 key)
 {
 	UInt16 idx[THREAD_MSG_MAX], n, i;
 	NotifView v;
@@ -960,7 +962,13 @@ static Boolean DismissThread(UInt32 key)
 		if (queued)
 			StoreSetFlagAt(gDb, idx[i], NF_ACTIVE, false);
 	}
-	return ActionDone(queued, "Effac\xe9 sur le t\xe9l\xe9phone", "Effacement gard\xe9");
+	if (!queued)
+		return ActionDone(false, "", "");
+	while ((n = ThreadMembers(gDb, key, idx, THREAD_MSG_MAX)) > 0)
+		for (i = n; i-- > 0;) /* highest index first: the others stay valid */
+			StoreRemoveAt(gDb, idx[i]);
+	SetDraft(key, NULL);
+	return ActionDone(true, "Fil supprim\xe9", "Fil supprim\xe9");
 }
 
 /* Marks the thread's newest message from the phone unread. Only one still on the phone counts as unread. */
@@ -1231,7 +1239,9 @@ static Boolean DetailHandleEvent(EventType *e)
 		break;
 	case menuEvent:
 		if (e->data.menu.itemID == MenuDismiss) {
-			if (DismissThread(gThreadKey))
+			fld = GetObject(frm, DetailReply);
+			FldDelete(fld, 0, FldGetTextLength(fld)); /* or the form's close would keep it as a draft */
+			if (DeleteThread(gThreadKey))
 				FrmGotoForm(MainForm);
 			return true;
 		}
@@ -1350,7 +1360,7 @@ static Boolean MainHandleEvent(EventType *e)
 			return true;
 		}
 		if (c == chrBackspace) {
-			if ((key = SelectedKey(frm)) != 0 && DismissThread(key))
+			if ((key = SelectedKey(frm)) != 0 && DeleteThread(key))
 				Redraw();
 			return true;
 		}
@@ -1376,7 +1386,7 @@ static Boolean MainHandleEvent(EventType *e)
 			Redraw();
 			return true;
 		case MenuDismissList:
-			if ((key = SelectedKey(frm)) != 0 && DismissThread(key))
+			if ((key = SelectedKey(frm)) != 0 && DeleteThread(key))
 				Redraw();
 			return true;
 		case MenuConnect:

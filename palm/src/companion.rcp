@@ -37,7 +37,7 @@ BEGIN
     MENUITEM "Non lu suivant" ID MenuNextUnread "N"
     MENUITEM "Marquer non lu" ID MenuUnread "U"
     MENUITEM "Tout marquer lu" ID MenuAllRead "L"
-    MENUITEM "Effacer sur le téléphone" ID MenuDismissList "E"
+    MENUITEM "Supprimer le fil" ID MenuDismissList "S"
   END
   PULLDOWN "Options"
   BEGIN
@@ -83,7 +83,7 @@ MENU ID DetailMenu
 BEGIN
   PULLDOWN "Conversation"
   BEGIN
-    MENUITEM "Effacer sur le téléphone" ID MenuDismiss
+    MENUITEM "Supprimer le fil" ID MenuDismiss "S"
   END
 END
 

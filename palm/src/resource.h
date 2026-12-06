@@ -15,7 +15,7 @@
 #define MenuNextUnread   1021
 #define MenuUnread       1022
 #define MenuAllRead      1023
-#define MenuDismissList  1024
+#define MenuDismissList  1024 /* Supprimer le fil */
 #define MainTabList      1003
 
 #define DetailForm       1100 /* one conversation thread */
@@ -25,7 +25,7 @@
 #define DetailReplyBtn   1104
 #define DetailBackBtn    1106
 #define DetailMenu       1100
-#define MenuDismiss      1110
+#define MenuDismiss      1110 /* Supprimer le fil */
 
 #define PhoneForm        1200
 #define PhoneList        1201

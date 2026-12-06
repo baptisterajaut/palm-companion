@@ -210,6 +210,11 @@ void StoreDumpEnd(DmOpenRef db, StoreSeen *seen)
 	}
 }
 
+void StoreRemoveAt(DmOpenRef db, UInt16 index)
+{
+	DmRemoveRecord(db, index);
+}
+
 void StoreClear(DmOpenRef db)
 {
 	while (StoreCount(db))
