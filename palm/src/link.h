@@ -41,7 +41,7 @@ Err LinkOpenLib(Link *l);
 void LinkCloseLib(Link *l);
 /* Starts connecting to the phone's serial port service; the hooks below tell how it goes. */
 void LinkStart(Link *l, const BtLibDeviceAddressType *addr);
-/* Closes the sockets; back to LINK_IDLE. CBA: the ACL link is left to drop by itself once idle. */
+/* Closes the sockets; back to LINK_IDLE. The ACL link stays up for the next LinkStart (LinkCloseLib drops it). */
 void LinkStop(Link *l);
 /* Queues bytes for the phone. False if the link is not open. */
 Boolean LinkSend(Link *l, const void *buf, UInt16 len);

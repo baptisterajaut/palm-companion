@@ -116,8 +116,10 @@ static void Cat(Char *dst, const Char *src, UInt16 max, UInt16 cap)
 
 /* ---- alerts ---- */
 
-/* A live notification: screen off, the SMS tone and LED, the screen stays off; Palm Companion on screen, its
- * list is enough; another app in front, a popup over it. */
+/* A live notification: screen off, the SMS tone and LED; Palm Companion in front, its list is enough (the LED
+ * goes off when the screen comes back); another app in front, a popup over it, also screen off so that it waits
+ * there when the screen comes back (no public call turns the display on: hsAttrDisplayOn is read-only).
+ * Closing the popup turns the LED off. */
 static void Alert(Engine *e, UInt32 id, const Char *app, const Char *conversation, const Char *sender,
                   const Char *body)
 {
@@ -127,7 +129,6 @@ static void Alert(Engine *e, UInt32 id, const Char *app, const Char *conversatio
 		e->asleep++;
 		Led(e, true);
 		PlayMessageTone(e);
-		return;
 	}
 	if (e->uiDb)
 		return;

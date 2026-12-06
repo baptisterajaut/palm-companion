@@ -227,6 +227,8 @@ void LinkCloseLib(Link *l)
 	if (!l->libOpen)
 		return;
 	LinkStop(l);
+	/* drop the ACL link too: left up, it seemed to keep OBEX pushes from reaching the Treo (BtLib.h:345) */
+	BtLibLinkDisconnect(l->ref, &l->peer);
 	BtLibUnregisterManagementNotification(l->ref, ManagementEvent);
 	BtLibClose(l->ref);
 	l->libOpen = false;
