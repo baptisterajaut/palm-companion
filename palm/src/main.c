@@ -1337,8 +1337,17 @@ static Boolean AppHandleEvent(EventType *e)
 	return true;
 }
 
-/* 5-way and arrow keys go to an open menu, then the form, before the system: SysHandleEvent may take them for
- * its own focus navigation (hypothesis: the 5-way did nothing on the Treo with the system first). */
+/* False while a menu (or anything else with its own window) is up over the form. MenuHandleEvent did not take
+ * the 5-way with the menu open (2026-12-06): the keys reached the list behind it. */
+static Boolean FormInFront(void)
+{
+	FormType *frm = FrmGetActiveForm();
+
+	return frm && WinGetActiveWindow() == FrmGetWindowHandle(frm);
+}
+
+/* 5-way and arrow keys go to the form before the system: SysHandleEvent may take them for its own focus
+ * navigation (hypothesis: the 5-way did nothing on the Treo with the system first). */
 static Boolean IsNavKey(const EventType *e)
 {
 	WChar c = e->data.keyDown.chr;
@@ -1364,9 +1373,12 @@ static void AppEventLoop(void)
 			gNote[0] = 0;
 			cleared = true;
 		}
-		if (e.eType == keyDownEvent && IsNavKey(&e)) {
-			/* an open menu takes the 5-way first */
-			if (!MenuHandleEvent(NULL, &e, &err) && !FrmDispatchEvent(&e))
+		if (e.eType == keyDownEvent && IsNavKey(&e) && !FormInFront()) {
+			/* a menu is open: the 5-way is its own (or the system's), never the form's behind it */
+			if (!MenuHandleEvent(NULL, &e, &err))
+				SysHandleEvent(&e);
+		} else if (e.eType == keyDownEvent && IsNavKey(&e)) {
+			if (!FrmDispatchEvent(&e))
 				SysHandleEvent(&e);
 		} else if (!SysHandleEvent(&e) && !MenuHandleEvent(NULL, &e, &err) && !AppHandleEvent(&e)) {
 			FrmDispatchEvent(&e);
