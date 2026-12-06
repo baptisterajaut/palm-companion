@@ -160,6 +160,7 @@ void pc_session_line(pc_session *s, char *line, uint16_t len)
 			return;
 		}
 		s->state = PC_SESSION_DUMP;
+		pc_host_hello(s->host, m.field[2]);
 		return;
 	}
 	if (str_eq(t, "TIME")) {
@@ -169,11 +170,13 @@ void pc_session_line(pc_session *s, char *line, uint16_t len)
 		}
 	} else if (str_eq(t, "NOTIF")) {
 		if (pc_parse_uint(m.field[1], &u) && pc_parse_uint(m.field[5], &u2)) {
-			uint8_t reply = 0;
+			uint8_t flags = 0;
 			for (t = m.field[6]; *t; t++)
 				if (*t == 'r')
-					reply = 1;
-			pc_host_notif(s->host, u, m.field[2], m.field[3], m.field[4], u2, reply, m.field[7]);
+					flags |= PC_NOTIF_REPLY;
+				else if (*t == 'm')
+					flags |= PC_NOTIF_MINE;
+			pc_host_notif(s->host, u, m.field[2], m.field[3], m.field[4], u2, flags, m.field[7]);
 		}
 	} else if (str_eq(t, "NOTIF_DEL")) {
 		if (pc_parse_uint(m.field[1], &u))

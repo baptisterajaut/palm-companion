@@ -39,17 +39,27 @@ BEGIN
   END
 END
 
+/* One conversation. The title is replaced by the conversation's name (FrmCopyTitle: the resource title must be
+ * at least as long). The messages gadget is drawn by the app; the reply field grows with its text, upwards. */
 FORM ID DetailForm AT (0 0 160 160)
 USABLE
+MENUID DetailMenu
 BEGIN
-  TITLE "Conversation"
-  FIELD ID DetailBody AT (0 40 152 62) NONEDITABLE MULTIPLELINES MAXCHARS 32000 FONT 0
-  SCROLLBAR ID DetailScroll AT (153 40 7 62) VALUE 0 MIN 0 MAX 0 PAGESIZE 0
-  FIELD ID DetailReply AT (0 106 160 36) EDITABLE UNDERLINED MULTIPLELINES MAXCHARS 300 AUTOSHIFT FONT 0
-  BUTTON "Répondre" ID DetailReplyBtn AT (1 147 AUTO 12)
-  BUTTON "Effacer" ID DetailDismissBtn AT (PREVRIGHT+4 147 AUTO 12)
+  TITLE "                              "
+  GADGET ID DetailMsgs AT (0 16 152 114)
+  SCROLLBAR ID DetailScroll AT (153 16 7 114) VALUE 0 MIN 0 MAX 0 PAGESIZE 0
+  FIELD ID DetailReply AT (0 133 160 11) EDITABLE UNDERLINED MULTIPLELINES DYNAMICSIZE MAXCHARS 300 AUTOSHIFT FONT 0
+  BUTTON "Envoyer" ID DetailReplyBtn AT (1 147 AUTO 12)
   BUTTON "Retour" ID DetailBackBtn AT (PREVRIGHT+4 147 AUTO 12)
   GRAFFITISTATEINDICATOR AT (150 148)
+END
+
+MENU ID DetailMenu
+BEGIN
+  PULLDOWN "Conversation"
+  BEGIN
+    MENUITEM "Effacer sur le téléphone" ID MenuDismiss
+  END
 END
 
 FORM ID PhoneForm AT (2 40 156 118)

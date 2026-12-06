@@ -12,12 +12,13 @@
 #define MenuClear        1013
 
 #define DetailForm       1100 /* one conversation thread */
-#define DetailBody       1101
+#define DetailMsgs       1101 /* gadget: the messages, drawn by the app */
 #define DetailScroll     1102
 #define DetailReply      1103
 #define DetailReplyBtn   1104
-#define DetailDismissBtn 1105
 #define DetailBackBtn    1106
+#define DetailMenu       1100
+#define MenuDismiss      1110
 
 #define PhoneForm        1200
 #define PhoneList        1201

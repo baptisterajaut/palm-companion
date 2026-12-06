@@ -55,8 +55,11 @@ int pc_session_call(pc_session *s, const char *action);
 void pc_host_send(void *host, const char *line, uint16_t len);
 void pc_host_close(void *host, const char *reason);            /* protocol error: drop the link */
 void pc_host_time(void *host, uint32_t now, int32_t tz_offset_min);
+/* The phone's HELLO: its device name. */
+void pc_host_hello(void *host, const char *device);
+enum { PC_NOTIF_REPLY = 1, PC_NOTIF_MINE = 2 }; /* NOTIF flags "r" and "m" */
 void pc_host_notif(void *host, uint32_t id, const char *app, const char *conversation, const char *sender,
-                   uint32_t posted, uint8_t can_reply, const char *body);
+                   uint32_t posted, uint8_t flags, const char *body);
 void pc_host_notif_del(void *host, uint32_t id);
 /* State dump over: every notification not received since pc_session_start is no longer active. */
 void pc_host_dump_end(void *host);

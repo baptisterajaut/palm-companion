@@ -290,18 +290,33 @@ void pc_host_time(void *host, uint32_t now, int32_t tz)
 		TimSetSeconds(palm);
 }
 
+void pc_host_hello(void *host, const char *device)
+{
+	Engine *e = host;
+
+	if (StrCompare(e->config.phoneName, device) == 0)
+		return;
+	StrNCopy(e->config.phoneName, device, sizeof(e->config.phoneName) - 1);
+	e->config.phoneName[sizeof(e->config.phoneName) - 1] = 0;
+	EngineSaveConfig(e);
+}
+
 void pc_host_notif(void *host, uint32_t id, const char *app, const char *conversation, const char *sender,
-                   uint32_t posted, uint8_t canReply, const char *body)
+                   uint32_t posted, uint8_t flags, const char *body)
 {
 	Engine *e = host;
 	DmOpenRef db = OpenDb(e);
-	Boolean fresh;
+	Boolean fresh, mine = (flags & PC_NOTIF_MINE) != 0;
 
 	if (!db)
 		return;
-	/* a notification arriving live (not the state dump) alerts. CBA: always on; per-app or quiet hours later */
-	fresh = e->session.state == PC_SESSION_LIVE && StoreFind(db, id) == STORE_NONE;
-	StorePut(db, &e->seen, id, app, conversation, sender, posted, canReply, body);
+	/* a notification arriving live (not the state dump) alerts, not our own messages.
+	 * CBA: always on; per-app or quiet hours later */
+	fresh = !mine && e->session.state == PC_SESSION_LIVE && StoreFind(db, id) == STORE_NONE;
+	if (mine)
+		StoreDropEcho(db, app, conversation, body);
+	StorePut(db, &e->seen, id, app, conversation, sender, posted,
+	         (UInt8)(((flags & PC_NOTIF_REPLY) ? NF_REPLY : 0) | (mine ? NF_MINE : 0)), body);
 	CloseDb(e, db);
 	Changed(e);
 	if (fresh)

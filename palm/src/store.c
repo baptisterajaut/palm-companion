@@ -89,11 +89,11 @@ static void markSeen(StoreSeen *seen, UInt32 id)
 }
 
 void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const Char *conversation,
-              const Char *sender, UInt32 posted, Boolean canReply, const Char *body)
+              const Char *sender, UInt32 posted, UInt8 flags, const Char *body)
 {
 	UInt16 la = StrLen(app) + 1, lc = StrLen(conversation) + 1, ls = StrLen(sender) + 1, lb = StrLen(body) + 1;
 	UInt32 size = sizeof(NotifHdr) + la + lc + ls + lb, off;
-	UInt16 index = StoreFind(db, id), n;
+	UInt16 index = id ? StoreFind(db, id) : STORE_NONE, n; /* id 0: a local echo, always new */
 	NotifHdr hdr;
 	MemHandle h;
 	void *p;
@@ -101,7 +101,8 @@ void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const C
 
 	if (!db)
 		return;
-	markSeen(seen, id);
+	if (seen)
+		markSeen(seen, id);
 	if (index != STORE_NONE) {
 		headerAt(db, index, &hdr);
 		read = hdr.flags & NF_READ;
@@ -128,7 +129,10 @@ void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const C
 		return; /* CBA: storage full drops the notification silently */
 	hdr.id = id;
 	hdr.posted = posted;
-	hdr.flags = (UInt8)(read | NF_ACTIVE | (canReply ? NF_REPLY : 0));
+	if (flags & NF_MINE)
+		hdr.flags = (UInt8)(NF_MINE | NF_READ | (id ? NF_ACTIVE : 0));
+	else
+		hdr.flags = (UInt8)(read | NF_ACTIVE | (flags & NF_REPLY));
 	hdr.pad = 0;
 	p = MemHandleLock(h);
 	DmWrite(p, 0, &hdr, sizeof(hdr));
@@ -198,4 +202,31 @@ void StoreClear(DmOpenRef db)
 {
 	while (StoreCount(db))
 		DmRemoveRecord(db, StoreCount(db) - 1);
+}
+
+void StoreAddEcho(DmOpenRef db, const Char *app, const Char *conversation, const Char *sender, UInt32 posted,
+                  const Char *body)
+{
+	StorePut(db, NULL, 0, app, conversation, sender, posted, NF_MINE, body);
+}
+
+void StoreDropEcho(DmOpenRef db, const Char *app, const Char *conversation, const Char *body)
+{
+	UInt16 i;
+	NotifView v;
+	MemHandle h;
+	Boolean same;
+
+	for (i = 0; i < StoreCount(db); i++) {
+		h = StoreLock(db, i, &v);
+		if (!h)
+			continue;
+		same = v.hdr->id == 0 && (v.hdr->flags & NF_MINE) && StrCompare(v.body, body) == 0 &&
+		       StrCompare(v.app, app) == 0 && StrCompare(v.conversation, conversation) == 0;
+		MemHandleUnlock(h);
+		if (same) {
+			DmRemoveRecord(db, i);
+			return;
+		}
+	}
 }

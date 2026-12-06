@@ -40,11 +40,19 @@ void pc_host_time(void *host, uint32_t now, int32_t tz)
 }
 
 void pc_host_notif(void *host, uint32_t id, const char *app, const char *conv, const char *sender, uint32_t posted,
-                   uint8_t can_reply, const char *body)
+                   uint8_t flags, const char *body)
 {
 	char b[2048];
 	sprintf(b, "notif %lu %s|%s|%s|%lu|%d|%s", (unsigned long)id, app, conv, sender, (unsigned long)posted,
-	        can_reply, body);
+	        flags, body);
+	CHECK(host != NULL);
+	rec(b);
+}
+
+void pc_host_hello(void *host, const char *device)
+{
+	char b[128];
+	sprintf(b, "hello %s", device);
 	CHECK(host != NULL);
 	rec(b);
 }
@@ -118,7 +126,7 @@ static void test_handshake_and_dump(void)
 	feed(&s, "CALL\tring\tMaman\t0600");
 	feed(&s, "garbage\there");
 	CHECK(strcmp(log_,
-	             "> HELLO\t1\tTreo 650\t0\n"
+	             "> HELLO\t1\tTreo 650\t0\n" "hello Android\n"
 	             "time 1700000000 60\n"
 	             "notif 7 Signal|Famille|Maman|1699999999|1|Coucou\tça va ?\n"
 	             "notif 8 Mail||Bob|1699999000|0|Hi\n"
@@ -182,7 +190,7 @@ static void test_actions_queue_and_resend(void)
 	feed(&s, "TIME\t99\t0"); /* counter kept: a later TIME does not move it */
 	feed(&s, "STATE_END");
 	CHECK(strcmp(log_,
-	             "> HELLO\t1\tT\t0\ntime 99 0\ndump_end\n"
+	             "> HELLO\t1\tT\t0\nhello Android\ntime 99 0\ndump_end\n"
 	             "> REPLY\t1001\t7\tOui\\tbien\n> CALL_ACT\t1003\tanswer\n> REPLY\t1004\t7\tencore\n") == 0);
 
 	/* queue full: refused */

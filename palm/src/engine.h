@@ -25,6 +25,7 @@ typedef struct {
 	UInt8 hasPhone;
 	UInt8 wantLink;    /* the user wants the link: the engine restarts after a reset */
 	Int32 tzOffsetMin; /* last offset the phone gave, for showing times */
+	Char phoneName[32]; /* as the phone gives it in HELLO; added at the end, older prefs read it as empty */
 } AppConfig;
 
 typedef struct {

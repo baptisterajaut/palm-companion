@@ -4,7 +4,7 @@
  * fine here, it only runs while the app is in front; the script position is kept in a Feature, as the engine
  * stays connected across launches while globals start over.
  * Matches test/notif_fixture.py: 105 updated, 104 absent from the dump, 103 deleted live, 200, 201 and 202
- * new (202 joins the Famille thread of 104 and 105).
+ * new (202 joins the Famille thread of 104 and 105, 203 is the owner's own message there).
  * Build: make fake -> build/companion-fake.prc */
 #include "link.h" /* PalmOS.h first: app.h's prefVersion would clash with Preferences.h */
 #include "app.h"
@@ -21,6 +21,7 @@ static const Char script[] =
 	"STATE_END\n"
 	"NOTIF\t201\tWhatsApp\tFoot du jeudi\tKarim\t1796559995\tr\tQui ram\xe8ne le ballon ?\n"
 	"NOTIF\t202\tSignal\tFamille\tPapa\t1796559998\tr\tJe ram\xe8ne le pain.\n"
+	"NOTIF\t203\tSignal\tFamille\tAlex\t1796559999\tm\tParfait, j'arrive vers midi avec le fromage.\n"
 	"NOTIF_DEL\t103\n";
 
 #define ftrFakePos 1 /* Feature (appCreator, 1): script position */

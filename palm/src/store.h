@@ -8,6 +8,7 @@
 #define NF_REPLY  0x01 /* quick reply possible */
 #define NF_ACTIVE 0x02 /* still on the phone */
 #define NF_READ   0x04 /* opened on the Palm */
+#define NF_MINE   0x08 /* the phone owner's own message: a reply sent from the Palm (id 0 until the phone echoes it) */
 
 #define STORE_NONE 0xFFFF
 #define SEEN_MAX 128   /* CBA: active notifications tracked per dump; past it, nothing gets deactivated */
@@ -45,8 +46,14 @@ void StoreView(const void *p, NotifView *v);
 /* Copy of record index in a new unlocked handle, for a form to keep while the store changes. */
 MemHandle StoreCopy(DmOpenRef db, UInt16 index);
 
+/* flags: NF_REPLY, NF_MINE. */
 void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const Char *conversation,
-              const Char *sender, UInt32 posted, Boolean canReply, const Char *body);
+              const Char *sender, UInt32 posted, UInt8 flags, const Char *body);
+/* A reply sent from the Palm, kept with id 0 in the thread of app/conversation/sender. */
+void StoreAddEcho(DmOpenRef db, const Char *app, const Char *conversation, const Char *sender, UInt32 posted,
+                  const Char *body);
+/* The phone echoed a reply (NOTIF flag "m"): drops the Palm's own copy of it in that conversation. */
+void StoreDropEcho(DmOpenRef db, const Char *app, const Char *conversation, const Char *body);
 void StoreSetFlag(DmOpenRef db, UInt32 id, UInt8 flag, Boolean on);
 void StoreSetFlagAt(DmOpenRef db, UInt16 index, UInt8 flag, Boolean on);
 /* Deletes every notification. */
