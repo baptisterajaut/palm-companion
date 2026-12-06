@@ -28,10 +28,10 @@ import sys
 KEEP_HEADER = re.compile(
     r"Create Connec|Connect Complete|Connect Request|Disconnect|Role Change|Mode Change|Authentication|"
     r"Link Key Requ|Link Key Notif|PIN Code|IO Capability|Simple Pairing|Encryption Change|"
-    r"Remote Name|Remote Supported Features|Remote Version|Page Timeout|Command Status|BR-ACL"
+    r"Remote Name|Remote Supported Features|Remote Version|Page Timeout|Write Page T|Command Status|BR-ACL"
 )
 # Fields kept under a kept header. Key, PIN and raw data lines never match.
-KEEP_FIELD = re.compile(r"^\s*(Status|Reason|Role|Mode|Interval|PSM|Result|Channel|Error|Address|"
+KEEP_FIELD = re.compile(r"^\s*(Status|Reason|Role|Mode|Interval|Timeout|PSM|Result|Channel|Error|Address|"
                         r"L2CAP: |RFCOMM: |SDP: |Opcode)")
 
 

@@ -3,7 +3,10 @@
 #
 #   sudo tools/wake_test.sh A     Treo awake (screen on): normal push, records the Treo's OPP channel
 #   sudo tools/wake_test.sh B     Treo awake: push straight to that channel (no SDP lookup)
-#   sudo tools/wake_test.sh C     Treo untouched 30+ min: single push to that channel
+#   sudo tools/wake_test.sh C     Treo untouched 30+ min: single push to that channel, with the PC's page
+#                                 timeout raised from 5.12 s to 20.48 s for the attempt (the awake Treo
+#                                 already takes ~4 s to answer a page). The adapter is power-cycled twice
+#                                 to apply and restore it: other Bluetooth devices drop for a moment.
 #
 # One push per run, no retries: failed attempts have hard-locked the Treo. During C, nothing else may
 # connect to the Treo (no desktop tray, no bluetoothctl). Runs btmon as root, the push and the summary
@@ -14,7 +17,7 @@ set -u
 TREO=${TREO:?usage: TREO=<treo-bdaddr> $0}
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 step="${1:-}"
-case "$step" in A|B|C) ;; *) sed -n '2,11p' "$0"; exit 1 ;; esac
+case "$step" in A|B|C) ;; *) sed -n '2,13p' "$0"; exit 1 ;; esac
 [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] || { echo "run with sudo"; exit 1; }
 
 uid="$SUDO_UID"
@@ -37,11 +40,25 @@ btmon -w "$trace" >/dev/null 2>&1 &
 btmon_pid=$!
 sleep 1
 
+# Page timeout, in 0.625 ms slots, little-endian (mgmt Set Default System Configuration, type 0x0007).
+# The kernel programs it when the adapter powers on, hence the power cycle.
+page_timeout() {
+	btmgmt set-sysconfig -v "0007:2:$1" && btmgmt power off && btmgmt power on && sleep 3
+}
+if [ "$step" = C ]; then
+	echo "== page timeout -> 20.48 s"
+	page_timeout 0080 || { echo "could not set the page timeout"; kill -INT "$btmon_pid"; exit 1; }
+fi
+
 echo "== step $step, $(date +%T), channel ${channel:-SDP lookup}"
 as_user timeout 120 python3 -I "$ROOT/palm/tools/obex_push.py" "$TREO" "$vcf" $channel
 echo "== push exit code $?"
 
 sleep 3 # let the disconnect land in the trace
+if [ "$step" = C ]; then
+	echo "== page timeout -> back to 5.12 s"
+	page_timeout 0020 || echo "!! restore failed: run  sudo btmgmt set-sysconfig -v 0007:2:0020  then power off/on"
+fi
 kill -INT "$btmon_pid"
 wait "$btmon_pid" 2>/dev/null
 chown "$SUDO_USER" "$trace"
