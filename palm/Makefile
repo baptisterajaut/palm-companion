@@ -1,7 +1,8 @@
 # Palm side of Palm Companion.
 #   make        -> build/companion.prc (prc-tools-remix + PilRC, SDK picked by palmdev-prep)
 #   make test   -> host unit tests on core/, plus a 68k compile check of core/
-#   make push TREO=<bdaddr>  -> install over Bluetooth OBEX push
+#   make push TREO=<bdaddr>  -> install over Bluetooth OBEX push (press Déconnecter on the Palm first: the running
+#                               engine keeps the app database protected, so the push cannot replace it)
 #   make selftest -> build/selftest.prc: the protocol vectors run on the Palm itself
 #   make fake     -> build/companion-fake.prc: the app with a canned phone, for the emulator
 #   make clean
@@ -23,7 +24,7 @@ BUILD    = build
 SRCS     = $(wildcard src/*.c) $(wildcard core/*.c)
 OBJS     = $(patsubst %.c,$(BUILD)/%.o,$(SRCS))
 CORE     = $(wildcard core/*.c)
-TESTS    = $(filter-out test/palm_selftest.c,$(wildcard test/*.c))
+TESTS    = $(wildcard test/test_*.c)
 
 all: $(BUILD)/$(APP).prc
 
@@ -35,7 +36,12 @@ $(BUILD)/%.o: %.c $(wildcard src/*.h core/*.h) | $(BUILD)/inc/Common/System $(BU
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -Isrc -Icore -c $< -o $@
 
+# Code that runs from system callbacks once the app has exited must not touch globals (src/engine.h).
+ENGINE_OBJS = $(BUILD)/src/engine.o $(BUILD)/src/link.o $(BUILD)/src/store.o $(BUILD)/core/session.o \
+              $(BUILD)/core/proto.o
+
 $(BUILD)/$(APP): $(OBJS)
+	sh tools/a5check.sh $(ENGINE_OBJS)
 	$(CC) $(CFLAGS) $^ -o $@
 
 # PilRC writes one .bin per resource; a stamp file tracks them as a group.
@@ -61,7 +67,7 @@ $(BUILD)/host-tests: $(TESTS) $(CORE) $(wildcard test/*.h core/*.h)
 # Install on the device over Bluetooth OBEX push: make push TREO=<bdaddr>
 push: $(BUILD)/$(APP).prc
 	@test -n "$(TREO)" || { echo "usage: make push TREO=<bdaddr>"; exit 1; }
-	python3 -I tools/obex_push.py $(TREO) $<
+	python3 -I tools/obex_push.py $(TREO) $< || { echo "push failed: is the Palm awake, and Palm Companion disconnected (Déconnecter)?"; exit 1; }
 
 # On-device self-test: same vectors, real 68k runtime.
 $(BUILD)/selftest: $(BUILD)/test/palm_selftest.o $(BUILD)/core/proto.o

@@ -1,101 +1,67 @@
 /* Palm Companion: the phone's notifications on the Palm, with quick replies.
+ * The work happens in the background engine (engine.h), which outlives the app; this is its UI.
  * Main form: status line and notification history. Detail form: one notification, reply, dismiss. */
 #include <PalmOS.h>
-#include <HsNavCommon.h> /* HsExt.h uses its types without including it */
-#include <HsExt.h>
-#include <TonesLibTypes.h> /* TonesLib.h needs it first, and the pre-OS 5 CharPtr type */
-typedef Char *CharPtr;
-#include <TonesLib.h>
 
 #include "app.h"
-#include "link.h"
+#include "engine.h"
 #include "resource.h"
-#include "session.h"
-#include "store.h"
 
 #define unixToPalm 2082844800UL /* seconds from 1904-01-01 to 1970-01-01 */
 
-/* Treo: hsNotifyRemSleepRequestEvent is broadcast after the sleep request; deferring it gives "REM sleep",
- * screen off while the app keeps running (HsCreators.h:472-484, sample PalmOne/Samples/_REMTimer). */
-
-typedef struct {
-	BtLibDeviceAddressType phone;
-	UInt8 hasPhone;
-	UInt8 pad;
-	Int32 tzOffsetMin; /* last offset the phone gave, for showing times */
-} AppConfig;
-
-/* Statics, not locals: the Palm stack is only a few KB. */
-static pc_saved gSaved;
-static pc_session gSession;
-static pc_lines gLines;
-static AppConfig gConfig;
-static Char gStatus[48];
-static Boolean gDirty;          /* the store changed: redraw the list */
+static Engine *gEng;            /* running (system-owned) or offline (ours) */
+static DmOpenRef gDb;           /* the history, open while the app runs; the engine writes through it */
+static UInt32 gSeenChanges;     /* gEng->changes last drawn */
+static Char gNote[48];          /* replaces the status line until the next tap or key */
 static UInt32 gDetailId;        /* notification shown by DetailForm */
 static MemHandle gDetailRec;    /* its record, copied */
-static UInt8 gRx[256];
-static Boolean gAutoConnect;    /* connect once the main form is on screen */
-static Boolean gWantLink;       /* the user wants the link up: reconnect when it drops */
-static UInt8 gLinkState;        /* last LinkState() seen by WatchLink */
-static UInt32 gRetryAt;         /* tick count of the next reconnect attempt, 0 if none */
-static UInt16 gRetryDelay;      /* seconds, doubled after each failure */
-
-#define retryMin 15
-#define retryMax 300 /* CBA: fixed backoff ceiling; tune once real battery numbers exist */
+static Boolean gAutoConnect;    /* restart the engine once the main form is on screen */
 
 static void *GetObject(FormType *frm, UInt16 id)
 {
 	return FrmGetObjectPtr(frm, FrmGetObjectIndex(frm, id));
 }
 
-/* ---- persistence ---- */
-
-static void SaveSession(void)
-{
-	/* only the used part of the queue */
-	UInt16 size = (UInt16)((Char *)&gSaved.queue[gSaved.count] - (Char *)&gSaved);
-	PrefSetAppPreferences(appCreator, prefSession, prefVersion, &gSaved, size, true);
-}
-
-static void SaveConfig(void)
-{
-	PrefSetAppPreferences(appCreator, prefConfig, prefVersion, &gConfig, sizeof(gConfig), true);
-}
-
-static void LoadPrefs(void)
-{
-	UInt16 size = sizeof(gSaved);
-
-	MemSet(&gSaved, sizeof(gSaved), 0);
-	if (PrefGetAppPreferences(appCreator, prefSession, &gSaved, &size, true) != prefVersion)
-		MemSet(&gSaved, sizeof(gSaved), 0);
-	if (gSaved.count > PC_QUEUE_MAX)
-		gSaved.count = 0;
-	size = sizeof(gConfig);
-	MemSet(&gConfig, sizeof(gConfig), 0);
-	if (PrefGetAppPreferences(appCreator, prefConfig, &gConfig, &size, true) != prefVersion)
-		MemSet(&gConfig, sizeof(gConfig), 0);
-}
-
 /* ---- main form ---- */
+
+static void StatusText(Char *s)
+{
+	if (gNote[0]) {
+		StrCopy(s, gNote);
+		return;
+	}
+	if (!gEng->config.hasPhone)
+		StrCopy(s, "Aucun t\xe9l\xe9phone choisi");
+	else if (!gEng->running)
+		StrCopy(s, "D\xe9\x63onnect\xe9");
+	else if (gEng->link.state == LINK_CONNECTING)
+		StrCopy(s, "Connexion...");
+	else if (gEng->link.state == LINK_OPEN)
+		StrCopy(s, gEng->session.state == PC_SESSION_LIVE ? "Connect\xe9" : "Connect\xe9, synchronisation...");
+	else
+		StrPrintF(s, "Pas de liaison (%x)", gEng->link.lastErr);
+	if (gEng->saved.count)
+		StrPrintF(s + StrLen(s), ", %u en attente", gEng->saved.count);
+}
 
 static void DrawStatus(void)
 {
 	RectangleType r;
+	Char s[64];
 
 	if (FrmGetActiveFormID() != MainForm)
 		return;
+	StatusText(s);
 	RctSetRectangle(&r, 0, 15, 160, 12);
 	WinEraseRectangle(&r, 0);
 	FntSetFont(stdFont);
-	WinDrawTruncChars(gStatus, StrLen(gStatus), 2, 15, 156);
+	WinDrawTruncChars(s, StrLen(s), 2, 15, 156);
 }
 
-static void SetStatus(const Char *s)
+static void Note(const Char *s)
 {
-	StrNCopy(gStatus, s, sizeof(gStatus) - 1);
-	gStatus[sizeof(gStatus) - 1] = 0;
+	StrNCopy(gNote, s, sizeof(gNote) - 1);
+	gNote[sizeof(gNote) - 1] = 0;
 	DrawStatus();
 }
 
@@ -104,7 +70,7 @@ static void FormatWhen(UInt32 posted, Char *out)
 {
 	DateTimeType when, now;
 
-	TimSecondsToDateTime(posted + unixToPalm + gConfig.tzOffsetMin * 60, &when);
+	TimSecondsToDateTime(posted + unixToPalm + gEng->config.tzOffsetMin * 60, &when);
 	TimSecondsToDateTime(TimGetSeconds(), &now);
 	if (when.year == now.year && when.month == now.month && when.day == now.day)
 		TimeToAscii((UInt8)when.hour, (UInt8)when.minute, (TimeFormatType)PrefGetPreference(prefTimeFormat), out);
@@ -136,7 +102,7 @@ static UInt16 LineLen(const Char *s)
 static void DrawRow(Int16 item, RectangleType *b, Char **unused)
 {
 	NotifView v;
-	MemHandle h = StoreLock((UInt16)item, &v);
+	MemHandle h = StoreLock(gDb, (UInt16)item, &v);
 	Char when[longDateStrLength + 1], who[80];
 	Coord x = b->topLeft.x, w = b->extent.x, ww;
 	Boolean fresh;
@@ -180,11 +146,10 @@ static void RefreshList(Boolean draw)
 	FormType *frm = FrmGetActiveForm();
 	ListType *lst;
 
-	gDirty = false;
 	if (FrmGetActiveFormID() != MainForm)
 		return;
 	lst = GetObject(frm, MainList);
-	LstSetListChoices(lst, NULL, (Int16)StoreCount());
+	LstSetListChoices(lst, NULL, (Int16)StoreCount(gDb));
 	LstSetSelection(lst, noListSelection);
 	if (draw)
 		LstDrawList(lst);
@@ -195,23 +160,10 @@ static void ShowConnectLabel(void)
 	FormType *frm = FrmGetActiveForm();
 
 	if (FrmGetActiveFormID() == MainForm)
-		CtlSetLabel(GetObject(frm, MainConnectBtn), gWantLink ? "D\xe9\x63onnecter" : "Connecter");
+		CtlSetLabel(GetObject(frm, MainConnectBtn), gEng->running ? "D\xe9\x63onnecter" : "Connecter");
 }
 
-/* ---- link ---- */
-
-static void LinkDown(const Char *why)
-{
-	Char msg[48];
-
-	LinkClose();
-	pc_session_stop(&gSession);
-	StrCopy(msg, why);
-	if (gSaved.count)
-		StrPrintF(msg + StrLen(msg), ", %u en attente", gSaved.count);
-	SetStatus(msg);
-	ShowConnectLabel();
-}
+/* ---- phone and engine ---- */
 
 #define maxPeers 8
 static LinkPeer gPeers[maxPeers];
@@ -246,344 +198,34 @@ static Boolean PickPhone(void)
 		addr = gPeers[sel].addr;
 	else if (LinkDiscover(&addr) != errNone)
 		return false;
-	gConfig.phone = addr;
-	gConfig.hasPhone = 1;
-	SaveConfig();
+	gEng->config.phone = addr;
+	gEng->config.hasPhone = 1;
+	EngineSaveConfig(gEng);
 	return true;
 }
 
-static void ScheduleRetry(void)
-{
-	gRetryAt = TimGetTicks() + (UInt32)gRetryDelay * SysTicksPerSecond();
-	if (!gRetryAt)
-		gRetryAt = 1;
-	gRetryDelay = gRetryDelay * 2 > retryMax ? retryMax : gRetryDelay * 2;
-}
-
-/* Starts connecting in the background: no dialog, WatchLink follows it. */
+/* Starts the engine: it connects in the background, with no dialog, and stays up once the app exits. */
 static void Connect(void)
 {
 	Char msg[48];
 	Err err;
 
-	if (!gConfig.hasPhone && !PickPhone())
+	if (!gEng->config.hasPhone && !PickPhone())
 		return;
-	gWantLink = true;
-	gRetryAt = 0;
-	err = LinkStart(&gConfig.phone);
+	err = EngineStart(gEng);
 	if (err) {
-		StrPrintF(msg, "Bluetooth indisponible (%x)", err);
-		SetStatus(msg);
-		ScheduleRetry();
-	} else {
-		SetStatus("Connexion...");
+		StrPrintF(msg, "D\xe9marrage impossible (%x)", err);
+		Note(msg);
 	}
-	gLinkState = LinkState();
 	ShowConnectLabel();
+	DrawStatus();
 }
 
-static void UserDisconnect(void)
+static void Disconnect(void)
 {
-	gWantLink = false;
-	gRetryAt = 0;
-	LinkDown("D\xe9\x63onnect\xe9");
-	gLinkState = LinkState();
-}
-
-static void LinkLost(void)
-{
-	Char msg[40];
-
-	StrPrintF(msg, gLinkState == LINK_OPEN ? "Liaison perdue (%x)" : "Pas de liaison (%x)", LinkLastError());
-	LinkDown(msg);
-	gLinkState = LinkState();
-	if (gWantLink)
-		ScheduleRetry();
-}
-
-/* Follows the link: session start when it opens, retry when it fails. */
-static void WatchLink(void)
-{
-	UInt8 st = LinkState();
-
-	if (st == LINK_FAILED) {
-		LinkLost();
-		return;
-	}
-	if (st == LINK_OPEN && gLinkState != LINK_OPEN) {
-		gLinkState = st;
-		gRetryDelay = retryMin;
-		pc_lines_init(&gLines);
-		StoreDumpBegin();
-		SetStatus("Connect\xe9, synchronisation...");
-		pc_session_start(&gSession, "Palm");
-		return;
-	}
-	gLinkState = st;
-	if (gWantLink && st == LINK_IDLE && gRetryAt && TimGetTicks() >= gRetryAt)
-		Connect();
-}
-
-/* EvtGetEvent timeout: BtLib callbacks only run while the loop turns. */
-static Int32 LoopTimeout(void)
-{
-	UInt8 st = LinkState();
-	UInt32 now;
-
-	if (st == LINK_CONNECTING || st == LINK_OPEN || gAutoConnect)
-		return SysTicksPerSecond() / 20; /* CBA: 50 ms polling while linked; costs battery only while awake */
-	if (gRetryAt) {
-		now = TimGetTicks();
-		return gRetryAt > now ? (Int32)(gRetryAt - now) : 1;
-	}
-	return evtWaitForever;
-}
-
-/* Feeds what the phone sent to the session. */
-static void PumpLink(void)
-{
-	UInt16 n, i;
-
-	while (LinkIsOpen()) {
-		n = LinkRead(gRx, sizeof(gRx));
-		if (n == 0)
-			return;
-		for (i = 0; i < n; i++)
-			if (pc_lines_push(&gLines, gRx[i]) == PC_LINE_READY)
-				pc_session_line(&gSession, gLines.buf, gLines.len);
-	}
-}
-
-/* ---- session hooks (core/session.h) ---- */
-
-void pc_host_send(const char *line, uint16_t len)
-{
-	if (!LinkSend(line, len))
-		LinkLost();
-}
-
-void pc_host_close(const char *reason)
-{
-	LinkDown(reason);
-}
-
-void pc_host_time(uint32_t now, int32_t tz)
-{
-	UInt32 palm = now + unixToPalm + tz * 60, mine = TimGetSeconds();
-
-	gConfig.tzOffsetMin = tz;
-	SaveConfig();
-	/* A SIM-less Treo has no network time: the phone's clock is the best one around. */
-	if (palm > mine + 60 || mine > palm + 60)
-		TimSetSeconds(palm);
-}
-
-/* ---- alerts (Attention Manager, AttentionMgr.h:163) ---- */
-
-/* CBA: test mode, every live notification raises an insistent alert (dialog + sound), even with Palm Companion
- * on screen. Target: nothing when Palm Companion is on screen, subtle (no screen) when the Treo screen is off,
- * a dialog when another app is in use (needs the link to outlive the app: launcher or background work). */
-#define alertAlwaysInsistent 0
-#define maxAlerts 16
-
-static Boolean gTreo;              /* HsExt present (HsExtCommon.h:189) */
-static UInt32 gAlerts[maxAlerts];  /* notification ids with a pending attention item */
-static UInt16 gAsleepCount, gAsleepShown; /* live notifications handled while the screen was off */
-
-static Boolean DisplayOn(void)
-{
-	UInt32 on = 1;
-
-	if (gTreo)
-		HsAttrGet(hsAttrDisplayOn, 0, &on); /* HsExtCommon.h:502 */
-	return on != 0;
-}
-
-static UInt16 gTones;              /* Tones Library refNum, 0 if not open */
-static Boolean gLedOn;             /* "new message" LED lit while the screen was off */
-
-/* The Treo's SMS tone with the user's SMS sound settings (TonesLib.h:183 and :109, TonesLibTypes.h:258-291),
- * vibrating per the ring switch position (HsExtCommon.h:503). */
-static void PlayMessageTone(void)
-{
-	SoundPreference p;
-	UInt32 ring = hsAttrRingSwitchLoud;
-	Boolean loud;
-
-	/* like PalmOne/Samples/_RingTone (RingTone.c:405-410): no TonesLibOpen */
-	if (!gTones && SysLibFind(tonesLibName, &gTones) && SysLibLoad(tonesLibType, tonesLibCreator, &gTones))
-		gTones = 0;
-	if (!gTones || TonesLibGetSoundPrefs(gTones, soundPrefTypeSMS, &p) || !p.tonePrefs.smsSoundPrefs.msgAlert)
-		return;
-	HsAttrGet(hsAttrRingSwitch, 0, &ring);
-	loud = ring == hsAttrRingSwitchLoud;
-	/* Silent: the tone at volume off still vibrates with the gentle SMS pattern; HsIndicatorState's vibrator uses
-	 * the strong calendar pattern. Blocking, as RingTone.c:227: non-blocking was refused (0x9009 NotAllowed). */
-	TonesLibPlayTone(gTones, p.tonePrefs.smsSoundPrefs.messageTone, 1, loud ? p.soundOnVolume : toneVolumeOff,
-	                 (loud ? p.soundOnVibrate : p.soundOffVibrate) ? toneVibrateSMS : toneVibrateNone, true);
-}
-
-/* LED on as for a new SMS until the screen comes back (HsExt.h:572). */
-static void MessageLed(Boolean on)
-{
-	UInt16 state = on ? kIndicatorAlertSMS : kIndicatorAlertNone;
-
-	if (gTreo && on != gLedOn)
-		HsIndicatorState(kIndicatorCountForever, kIndicatorTypeLed, &state);
-	gLedOn = on;
-}
-
-static void ForgetAlert(UInt32 id)
-{
-	UInt16 card, i;
-	LocalID db;
-
-	SysCurAppDatabase(&card, &db);
-	for (i = 0; i < maxAlerts; i++)
-		if (gAlerts[i] == id) {
-			AttnForgetIt(card, db, id);
-			gAlerts[i] = 0;
-		}
-}
-
-static void Alert(UInt32 id)
-{
-	UInt16 card, i;
-	LocalID db;
-	Boolean on = DisplayOn();
-	AttnLevelType level = on ? kAttnLevelInsistent : kAttnLevelSubtle;
-
-	if (!on)
-		gAsleepCount++;
-	if (!alertAlwaysInsistent) {
-		/* screen off: the SMS tone and LED, the screen stays off; on screen: the list is enough */
-		if (!on && gTreo) {
-			PlayMessageTone();
-			MessageLed(true);
-		}
-		return;
-	}
-	if (alertAlwaysInsistent)
-		level = kAttnLevelInsistent;
-	for (i = 0; i < maxAlerts && gAlerts[i]; i++)
-		;
-	if (i == maxAlerts) {
-		ForgetAlert(gAlerts[0]); /* CBA: past 16 pending alerts the oldest goes */
-		i = 0;
-	}
-	gAlerts[i] = id;
-	SysCurAppDatabase(&card, &db);
-	AttnGetAttention(card, db, id, NULL, level, kAttnFlagsUseUserSettings, 0, 0);
-}
-
-static void ForgetAllAlerts(void)
-{
-	UInt16 i;
-
-	for (i = 0; i < maxAlerts; i++)
-		if (gAlerts[i])
-			ForgetAlert(gAlerts[i]);
-}
-
-/* One attention item: who on the first line, what on the next ones (list rows get just the first). */
-static void DrawAlert(UInt32 id, RectangleType *b, Boolean detail)
-{
-	NotifView v;
-	UInt16 index = StoreFind(id);
-	MemHandle h = index == STORE_NONE ? NULL : StoreLock(index, &v);
-	Coord x = b->topLeft.x + (detail ? 0 : kAttnListTextOffset), w = b->extent.x - (x - b->topLeft.x), y;
-	const Char *s, *who;
-	UInt16 n;
-
-	if (!h)
-		return;
-	who = *v.sender ? v.sender : v.app;
-	FntSetFont(boldFont);
-	WinDrawTruncChars(who, StrLen(who), x, b->topLeft.y, w);
-	FntSetFont(stdFont);
-	if (!detail) {
-		x += FntCharsWidth(who, StrLen(who)) + 4;
-		if (x < b->topLeft.x + b->extent.x)
-			WinDrawTruncChars(v.body, LineLen(v.body), x, b->topLeft.y, b->topLeft.x + b->extent.x - x);
-	} else {
-		s = v.body;
-		for (y = b->topLeft.y + 12; *s && y + 11 <= b->topLeft.y + b->extent.y; y += 11) {
-			n = FntWordWrap(s, w);
-			WinDrawChars(s, n && (s[n - 1] == '\n') ? n - 1 : n, x, y);
-			if (!n)
-				break;
-			s += n;
-		}
-	}
-	MemHandleUnlock(h);
-}
-
-/* sysAppLaunchCmdAttention, with globals (the app is running: alerts are forgotten when it quits). */
-static void AttentionCommand(AttnLaunchCodeArgsType *a)
-{
-	switch (a->command) {
-	case kAttnCommandDrawDetail:
-		DrawAlert(a->userData, &a->commandArgsP->drawDetail.bounds, true);
-		break;
-	case kAttnCommandDrawList:
-		DrawAlert(a->userData, &a->commandArgsP->drawList.bounds, false);
-		break;
-	case kAttnCommandPlaySound:
-		SndPlaySystemSound(sndAlarm); /* CBA: system alarm sound; a chosen tone later */
-		break;
-	case kAttnCommandGoThere:
-		ForgetAlert(a->userData);
-		gDetailId = a->userData;
-		StoreSetFlag(gDetailId, NF_READ, true);
-		FrmGotoForm(DetailForm);
-		break;
-	case kAttnCommandGotIt:
-		ForgetAlert(a->userData);
-		break;
-	default:
-		break;
-	}
-}
-
-void pc_host_notif(uint32_t id, const char *app, const char *conversation, const char *sender, uint32_t posted,
-                   uint8_t canReply, const char *body)
-{
-	Boolean fresh = gSession.state == PC_SESSION_LIVE && StoreFind(id) == STORE_NONE;
-
-	StorePut(id, app, conversation, sender, posted, canReply, body);
-	gDirty = true;
-	/* A notification arriving live (not the state dump) buzzes the Palm. Also tells whether this code runs
-	 * while the Treo sleeps with the link up. CBA: always on; a per-app or quiet-hours setting later. */
-	if (fresh)
-		Alert(id);
-}
-
-void pc_host_notif_del(uint32_t id)
-{
-	StoreSetFlag(id, NF_ACTIVE, false);
-	gDirty = true;
-}
-
-void pc_host_dump_end(void)
-{
-	StoreDumpEnd();
-	gDirty = true;
-	SetStatus("Connect\xe9");
-}
-
-void pc_host_call(const char *state, const char *name, const char *number)
-{
-	(void)state; (void)name; (void)number; /* CBA: calls come in phase 5 */
-}
-
-void pc_host_acked(uint32_t seq)
-{
-	(void)seq;
-}
-
-void pc_host_saved_changed(void)
-{
-	SaveSession();
+	EngineStop(gEng);
+	ShowConnectLabel();
+	DrawStatus();
 }
 
 /* ---- detail form ---- */
@@ -618,7 +260,7 @@ static void DrawDetailHeader(void)
 	if (!gDetailRec)
 		return;
 	StoreView(MemHandleLock(gDetailRec), &v);
-	TimSecondsToDateTime(v.hdr->posted + unixToPalm + gConfig.tzOffsetMin * 60, &dt);
+	TimSecondsToDateTime(v.hdr->posted + unixToPalm + gEng->config.tzOffsetMin * 60, &dt);
 	DateToAscii((UInt8)dt.month, (UInt8)dt.day, (UInt16)dt.year, (DateFormatType)PrefGetPreference(prefDateFormat), when);
 	StrCat(when, " ");
 	TimeToAscii((UInt8)dt.hour, (UInt8)dt.minute, (TimeFormatType)PrefGetPreference(prefTimeFormat),
@@ -647,11 +289,10 @@ static void OpenDetail(FormType *frm)
 {
 	NotifView v;
 	Char *base;
-	UInt16 index = StoreFind(gDetailId), off, len;
+	UInt16 index = StoreFind(gDb, gDetailId), off, len;
 	Boolean canReply;
 
-	ForgetAlert(gDetailId);
-	gDetailRec = index == STORE_NONE ? NULL : StoreCopy(index);
+	gDetailRec = index == STORE_NONE ? NULL : StoreCopy(gDb, index);
 	if (!gDetailRec) {
 		FrmGotoForm(MainForm);
 		return;
@@ -682,12 +323,19 @@ static void ActionDone(Boolean queued, const Char *sent, const Char *waiting)
 		FrmCustomAlert(InfoAlert, "Trop d'actions en attente du t\xe9l\xe9phone. Connectez-vous d'abord.", "", "");
 		return;
 	}
-	if (gSession.state == PC_SESSION_LIVE)
+	if (gEng->session.state == PC_SESSION_LIVE)
 		StrCopy(msg, sent);
 	else
-		StrPrintF(msg, "%s (%u en attente)", waiting, gSaved.count);
-	StrCopy(gStatus, msg);
+		StrPrintF(msg, "%s (%u en attente)", waiting, gEng->saved.count);
+	StrCopy(gNote, msg);
 	FrmGotoForm(MainForm);
+}
+
+static void ShowDetail(UInt32 id)
+{
+	gDetailId = id;
+	StoreSetFlag(gDb, id, NF_READ, true);
+	FrmGotoForm(DetailForm);
 }
 
 static Boolean DetailHandleEvent(EventType *e)
@@ -727,12 +375,12 @@ static Boolean DetailHandleEvent(EventType *e)
 			text = FldGetTextPtr(fld);
 			if (!text || !*text)
 				return true;
-			StoreSetFlag(gDetailId, NF_READ, true);
-			ActionDone(pc_session_reply(&gSession, gDetailId, text), "R\xe9ponse envoy\xe9\x65", "R\xe9ponse gard\xe9\x65");
+			StoreSetFlag(gDb, gDetailId, NF_READ, true);
+			ActionDone(EngineReply(gEng, gDetailId, text), "R\xe9ponse envoy\xe9\x65", "R\xe9ponse gard\xe9\x65");
 			return true;
 		case DetailDismissBtn:
-			StoreSetFlag(gDetailId, NF_ACTIVE, false);
-			ActionDone(pc_session_dismiss(&gSession, gDetailId), "Effac\xe9\x65 sur le t\xe9l\xe9phone", "Effacement gard\xe9");
+			StoreSetFlag(gDb, gDetailId, NF_ACTIVE, false);
+			ActionDone(EngineDismiss(gEng, gDetailId), "Effac\xe9\x65 sur le t\xe9l\xe9phone", "Effacement gard\xe9");
 			return true;
 		case DetailBackBtn:
 			FrmGotoForm(MainForm);
@@ -752,6 +400,7 @@ static Boolean MainHandleEvent(EventType *e)
 	FormType *frm = FrmGetActiveForm();
 	MemHandle h;
 	NotifView v;
+	UInt32 id;
 
 	switch (e->eType) {
 	case frmOpenEvent:
@@ -766,25 +415,24 @@ static Boolean MainHandleEvent(EventType *e)
 		DrawStatus();
 		return true;
 	case lstSelectEvent:
-		h = StoreLock((UInt16)e->data.lstSelect.selection, &v);
+		h = StoreLock(gDb, (UInt16)e->data.lstSelect.selection, &v);
 		if (!h)
 			return true;
-		gDetailId = v.hdr->id;
+		id = v.hdr->id;
 		MemHandleUnlock(h);
-		StoreSetFlag(gDetailId, NF_READ, true);
-		FrmGotoForm(DetailForm);
+		ShowDetail(id);
 		return true;
 	case ctlSelectEvent:
 		switch (e->data.ctlSelect.controlID) {
 		case MainConnectBtn:
-			if (gWantLink)
-				UserDisconnect();
+			if (gEng->running)
+				Disconnect();
 			else
 				Connect();
 			return true;
 		case MainPhoneBtn:
-			if (gWantLink)
-				UserDisconnect();
+			if (gEng->running)
+				Disconnect();
 			if (PickPhone())
 				Connect();
 			FrmUpdateForm(MainForm, frmRedrawUpdateCode);
@@ -816,83 +464,67 @@ static void AppEventLoop(void)
 {
 	EventType e;
 	UInt16 err;
+	Boolean more;
 
 	do {
-		EvtGetEvent(&e, LoopTimeout());
+		/* The engine's callbacks run inside EvtGetEvent/SysHandleEvent and wake it (EvtWakeup) when something
+		 * changed: no polling, except for the emulator's stand-in link. */
+		more = LinkPoll(&gEng->link);
+		EvtGetEvent(&e, more || gAutoConnect ? 1 : evtWaitForever);
+		if ((e.eType == penDownEvent || e.eType == keyDownEvent) && gNote[0]) {
+			gNote[0] = 0;
+			DrawStatus();
+		}
 		if (!SysHandleEvent(&e) && !MenuHandleEvent(NULL, &e, &err) && !AppHandleEvent(&e))
 			FrmDispatchEvent(&e);
 		if (gAutoConnect && FrmGetActiveFormID() == MainForm && e.eType == nilEvent) {
 			gAutoConnect = false;
 			Connect();
 		}
-		WatchLink();
-		PumpLink();
-		if (gLedOn && DisplayOn())
-			MessageLed(false);
-		if (gAsleepShown != gAsleepCount && DisplayOn()) {
-			Char msg[48];
-			gAsleepShown = gAsleepCount;
-			StrPrintF(msg, "Connect\xe9, %u re\xe7ue(s) \xe9\x63ran \xe9teint", gAsleepCount);
-			SetStatus(msg);
-		}
-		if (gDirty)
+		if (gEng->ledOn && EngineDisplayOn(gEng))
+			EngineSeen(gEng); /* screen back on with Palm Companion in front */
+		if (gEng->changes != gSeenChanges) {
+			gSeenChanges = gEng->changes;
 			RefreshList(true);
+			DrawStatus();
+			ShowConnectLabel();
+		}
 	} while (e.eType != appStopEvent);
-}
-
-static void RemSleepNotify(Boolean on)
-{
-	UInt16 card;
-	LocalID db;
-
-	SysCurAppDatabase(&card, &db);
-	if (on)
-		SysNotifyRegister(card, db, hsNotifyRemSleepRequestEvent, NULL, sysNotifyNormalPriority, NULL);
-	else
-		SysNotifyUnregister(card, db, hsNotifyRemSleepRequestEvent, sysNotifyNormalPriority);
 }
 
 UInt32 PilotMain(UInt16 cmd, MemPtr cmdPBP, UInt16 launchFlags)
 {
-	SysNotifyParamType *n;
-	UInt32 version;
-
-	if (cmd == sysAppLaunchCmdNotify && (launchFlags & sysAppLaunchFlagSubCall)) {
-		/* Screen off with the link wanted: keep running (REM sleep) so a notification can buzz the Palm.
-		 * CBA: the 50 ms loop keeps turning in REM sleep; measure the battery cost before tuning it. */
-		n = (SysNotifyParamType *)cmdPBP;
-		if (n->notifyType == hsNotifyRemSleepRequestEvent && gWantLink)
-			((SleepEventParamType *)n->notifyDetailsP)->deferSleep++;
-		return 0;
-	}
-	if (cmd == sysAppLaunchCmdAttention) {
-		/* without globals (app not running) there is nothing to draw: its alerts were forgotten on exit */
-		if (launchFlags & sysAppLaunchFlagSubCall)
-			AttentionCommand((AttnLaunchCodeArgsType *)cmdPBP);
+	(void)cmdPBP;
+	(void)launchFlags;
+	if (cmd == sysAppLaunchCmdSystemReset) {
+		EngineReset(); /* no globals here */
 		return 0;
 	}
 	if (cmd != sysAppLaunchCmdNormalLaunch)
 		return 0;
-	LoadPrefs();
-	pc_session_init(&gSession, &gSaved);
-	if (StoreOpen() != errNone) {
+	gDb = StoreOpen();
+	gEng = gDb ? EngineLoad() : NULL;
+	if (!gEng) {
 		FrmCustomAlert(InfoAlert, "Impossible d'ouvrir l'historique.", "", "");
+		if (gDb)
+			DmCloseDatabase(gDb);
 		return 0;
 	}
-	StrCopy(gStatus, gConfig.hasPhone ? "Hors ligne" : "Aucun t\xe9l\xe9phone choisi");
-	if (gSaved.count)
-		StrPrintF(gStatus + StrLen(gStatus), ", %u en attente", gSaved.count);
-	gAutoConnect = gConfig.hasPhone;
-	gRetryDelay = retryMin;
-	FrmGotoForm(MainForm);
-	gTreo = FtrGet(hsFtrCreator, hsFtrIDVersion, &version) == errNone;
-	RemSleepNotify(true);
+	gEng->uiDb = gDb;
+	gSeenChanges = gEng->changes;
+	EngineSeen(gEng);
+	gAutoConnect = !gEng->running && gEng->config.hasPhone && gEng->config.wantLink;
+	if (gEng->openId) { /* the popup's "Voir" */
+		FrmGotoForm(MainForm);
+		ShowDetail(gEng->openId);
+		gEng->openId = 0;
+	} else {
+		FrmGotoForm(MainForm);
+	}
 	AppEventLoop();
-	RemSleepNotify(false);
-	ForgetAllAlerts();
-	MessageLed(false);
-	LinkClose();
 	FrmCloseAllForms();
-	StoreClose();
+	gEng->uiDb = NULL;
+	EngineFree(gEng); /* only if offline: a running engine stays */
+	DmCloseDatabase(gDb);
 	return 0;
 }

@@ -27,13 +27,16 @@ typedef struct {
 
 enum { PC_SESSION_OFF = 0, PC_SESSION_HELLO, PC_SESSION_DUMP, PC_SESSION_LIVE };
 
+/* No globals in here: the Palm runs it from system callbacks after the app has exited (src/engine.c). */
 typedef struct {
 	pc_saved *saved;
+	void *host;                    /* handed back to every hook */
 	uint8_t state;
+	char out[PC_MAX_LINE];         /* line being sent */
 } pc_session;
 
-/* Once at app start, with the saved state loaded (or zeroed on first launch). */
-void pc_session_init(pc_session *s, pc_saved *saved);
+/* Once, with the saved state loaded (or zeroed on first launch). */
+void pc_session_init(pc_session *s, pc_saved *saved, void *host);
 /* Link up: sends HELLO and waits for the phone's. */
 void pc_session_start(pc_session *s, const char *device);
 /* One received line (content, no LF; modified in place, needs len + 1 bytes). */
@@ -47,17 +50,18 @@ int pc_session_reply(pc_session *s, uint32_t id, const char *text);
 int pc_session_dismiss(pc_session *s, uint32_t id);
 int pc_session_call(pc_session *s, const char *action);
 
-/* Hooks, implemented by the app or the tests. Strings are only valid during the call. */
-void pc_host_send(const char *line, uint16_t len);
-void pc_host_close(const char *reason);            /* protocol error: drop the link */
-void pc_host_time(uint32_t now, int32_t tz_offset_min);
-void pc_host_notif(uint32_t id, const char *app, const char *conversation, const char *sender,
+/* Hooks, implemented by the app or the tests; host is the pointer given to pc_session_init.
+ * Strings are only valid during the call. */
+void pc_host_send(void *host, const char *line, uint16_t len);
+void pc_host_close(void *host, const char *reason);            /* protocol error: drop the link */
+void pc_host_time(void *host, uint32_t now, int32_t tz_offset_min);
+void pc_host_notif(void *host, uint32_t id, const char *app, const char *conversation, const char *sender,
                    uint32_t posted, uint8_t can_reply, const char *body);
-void pc_host_notif_del(uint32_t id);
+void pc_host_notif_del(void *host, uint32_t id);
 /* State dump over: every notification not received since pc_session_start is no longer active. */
-void pc_host_dump_end(void);
-void pc_host_call(const char *state, const char *name, const char *number);
-void pc_host_acked(uint32_t seq);
-void pc_host_saved_changed(void);
+void pc_host_dump_end(void *host);
+void pc_host_call(void *host, const char *state, const char *name, const char *number);
+void pc_host_acked(void *host, uint32_t seq);
+void pc_host_saved_changed(void *host);
 
 #endif

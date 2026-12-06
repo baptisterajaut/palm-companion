@@ -4,24 +4,7 @@
  * Sends go one at a time, below the socket MTU, each waiting for its SendComplete (:665-687). */
 #include "link.h"
 
-#define RX_SIZE 2048   /* > credits in flight (RX_CREDITS frames of BT_RF_DEFAULT_FRAMESIZE) */
-#define TX_SIZE 8192   /* CBA: lines past this are dropped; unacked actions are resent on the next session */
 #define RX_CREDITS 8
-
-static UInt16 ref;
-static Boolean libOpen;
-static BtLibDeviceAddressType peer;
-static BtLibSocketRef sdpSock = -1, rfSock = -1;
-static UInt8 state;
-static Err lastErr;
-
-static UInt8 rx[RX_SIZE];
-static UInt16 rxHead, rxLen;
-static UInt8 tx[TX_SIZE];
-static UInt16 txHead, txLen;
-static UInt8 sending[BT_RF_DEFAULT_FRAMESIZE]; /* must stay put until SendComplete */
-static Boolean sendBusy;
-static UInt16 mtu;
 
 static Err OpenLib(UInt16 *r)
 {
@@ -64,78 +47,79 @@ Err LinkDiscover(BtLibDeviceAddressType *addr)
 	return err;
 }
 
-static void CloseSockets(void)
+static void CloseSockets(Link *l)
 {
-	if (sdpSock != -1)
-		BtLibSocketClose(ref, sdpSock);
-	if (rfSock != -1)
-		BtLibSocketClose(ref, rfSock);
-	sdpSock = rfSock = -1;
+	if (l->sdpSock != -1)
+		BtLibSocketClose(l->ref, l->sdpSock);
+	if (l->rfSock != -1)
+		BtLibSocketClose(l->ref, l->rfSock);
+	l->sdpSock = l->rfSock = -1;
 }
 
-static void Fail(Err err)
+static void Fail(Link *l, Err err)
 {
-	if (state == LINK_FAILED || state == LINK_IDLE)
+	if (l->state == LINK_FAILED || l->state == LINK_IDLE)
 		return;
-	lastErr = err ? err : btLibErrNoConnection;
-	CloseSockets();
-	state = LINK_FAILED;
+	l->lastErr = err ? err : btLibErrNoConnection;
+	CloseSockets(l);
+	l->state = LINK_FAILED;
+	LinkFailed(l);
 }
 
-static void KickSend(void)
+static void KickSend(Link *l)
 {
 	UInt16 n, i;
 	Err err;
 
-	if (state != LINK_OPEN || sendBusy || !txLen)
+	if (l->state != LINK_OPEN || l->sendBusy || !l->txLen)
 		return;
-	n = txLen < mtu ? txLen : mtu;
+	n = l->txLen < l->mtu ? l->txLen : l->mtu;
 	for (i = 0; i < n; i++)
-		sending[i] = tx[(txHead + i) % TX_SIZE];
-	err = BtLibSocketSend(ref, rfSock, sending, n);
+		l->sending[i] = l->tx[(l->txHead + i) % LINK_TX_SIZE];
+	err = BtLibSocketSend(l->ref, l->rfSock, l->sending, n);
 	if (err == btLibErrPending || err == errNone) {
-		txHead = (txHead + n) % TX_SIZE;
-		txLen -= n;
-		sendBusy = err == btLibErrPending;
-		if (!sendBusy)
-			KickSend();
+		l->txHead = (l->txHead + n) % LINK_TX_SIZE;
+		l->txLen -= n;
+		l->sendBusy = err == btLibErrPending;
+		if (!l->sendBusy)
+			KickSend(l);
 	} else if (err != btLibErrBusy) {
-		Fail(err);
+		Fail(l, err);
 	}
 }
 
 static void SocketEvent(BtLibSocketEventType *e, UInt32 refCon);
 
-static void StartRfComm(BtLibRfCommServerIdType channel)
+static void StartRfComm(Link *l, BtLibRfCommServerIdType channel)
 {
 	BtLibSocketConnectInfoType info;
 	Err err;
 
-	err = BtLibSocketCreate(ref, &rfSock, SocketEvent, 0, btLibRfCommProtocol);
+	err = BtLibSocketCreate(l->ref, &l->rfSock, SocketEvent, (UInt32)l, btLibRfCommProtocol);
 	if (err) {
-		rfSock = -1;
-		Fail(err);
+		l->rfSock = -1;
+		Fail(l, err);
 		return;
 	}
 	MemSet(&info, sizeof(info), 0);
-	info.remoteDeviceP = &peer;
+	info.remoteDeviceP = &l->peer;
 	info.data.RfComm.remoteService = channel;
 	info.data.RfComm.maxFrameSize = BT_RF_DEFAULT_FRAMESIZE;
 	info.data.RfComm.advancedCredit = RX_CREDITS;
-	err = BtLibSocketConnect(ref, rfSock, &info);
+	err = BtLibSocketConnect(l->ref, l->rfSock, &info);
 	if (err != btLibErrPending && err != errNone)
-		Fail(err);
+		Fail(l, err);
 }
 
-static void StartSdp(void)
+static void StartSdp(Link *l)
 {
 	BtLibSdpUuidType spp;
 	Err err;
 
-	err = BtLibSocketCreate(ref, &sdpSock, SocketEvent, 0, btLibSdpProtocol);
+	err = BtLibSocketCreate(l->ref, &l->sdpSock, SocketEvent, (UInt32)l, btLibSdpProtocol);
 	if (err) {
-		sdpSock = -1;
-		Fail(err);
+		l->sdpSock = -1;
+		Fail(l, err);
 		return;
 	}
 	/* by hand: the BtLibSdpUuidInitialize macro does not compile (BtLibTypes.h:643) */
@@ -143,59 +127,56 @@ static void StartSdp(void)
 	spp.size = btLibUuidSize16;
 	spp.UUID[0] = 0x11; /* Serial Port service class, 0x1101 */
 	spp.UUID[1] = 0x01;
-	err = BtLibSdpGetServerChannelByUuid(ref, sdpSock, &peer, &spp, 1);
+	err = BtLibSdpGetServerChannelByUuid(l->ref, l->sdpSock, &l->peer, &spp, 1);
 	if (err != btLibErrPending && err != errNone)
-		Fail(err);
+		Fail(l, err);
 }
 
 static void SocketEvent(BtLibSocketEventType *e, UInt32 refCon)
 {
+	Link *l = (Link *)refCon;
 	UInt32 size = 0;
-	UInt16 i, at;
 	BtLibRfCommServerIdType channel;
 
-	(void)refCon;
 	switch (e->event) {
 	case btLibSocketEventSdpGetServerChannelByUuid:
 		if (e->status) {
-			Fail(e->status);
+			Fail(l, e->status);
 			return;
 		}
 		channel = e->eventData.sdpByUuid.param.channel;
-		BtLibSocketClose(ref, sdpSock);
-		sdpSock = -1;
-		StartRfComm(channel);
+		BtLibSocketClose(l->ref, l->sdpSock);
+		l->sdpSock = -1;
+		StartRfComm(l, channel);
 		break;
 	case btLibSocketEventConnectedOutbound:
 		if (e->status) {
-			Fail(e->status);
+			Fail(l, e->status);
 			return;
 		}
-		BtLibSocketGetInfo(ref, rfSock, btLibSocketInfo_MaxTxSize, &size, sizeof(size));
-		mtu = size && size < sizeof(sending) ? (UInt16)size : sizeof(sending);
-		state = LINK_OPEN;
-		KickSend();
+		BtLibSocketGetInfo(l->ref, l->rfSock, btLibSocketInfo_MaxTxSize, &size, sizeof(size));
+		l->mtu = size && size < sizeof(l->sending) ? (UInt16)size : sizeof(l->sending);
+		l->state = LINK_OPEN;
+		LinkOpened(l);
+		KickSend(l);
 		break;
 	case btLibSocketEventDisconnected:
-		if (e->socket == rfSock)
-			rfSock = -1; /* now invalid (BtLibTypes.h:1308) */
-		Fail(e->status);
+		if (e->socket == l->rfSock)
+			l->rfSock = -1; /* now invalid (BtLibTypes.h:1308) */
+		Fail(l, e->status);
 		break;
 	case btLibSocketEventData:
 		/* the data pointer is only valid during the callback (BtLibTypes.h:1388) */
-		for (i = 0; i < e->eventData.data.dataLen && rxLen < RX_SIZE; i++) {
-			at = (rxHead + rxLen) % RX_SIZE;
-			rx[at] = e->eventData.data.data[i];
-			rxLen++;
-		}
-		BtLibSocketAdvanceCredit(ref, rfSock, 1); /* one credit per frame received keeps RX_CREDITS in flight */
+		LinkReceived(l, e->eventData.data.data, e->eventData.data.dataLen);
+		if (l->rfSock != -1)
+			BtLibSocketAdvanceCredit(l->ref, l->rfSock, 1); /* one per frame keeps RX_CREDITS in flight */
 		break;
 	case btLibSocketEventSendComplete:
-		sendBusy = false;
+		l->sendBusy = false;
 		if (e->status)
-			Fail(e->status);
+			Fail(l, e->status);
 		else
-			KickSend();
+			KickSend(l);
 		break;
 	default:
 		break;
@@ -204,101 +185,99 @@ static void SocketEvent(BtLibSocketEventType *e, UInt32 refCon)
 
 static void ManagementEvent(BtLibManagementEventType *e, UInt32 refCon)
 {
-	(void)refCon;
+	Link *l = (Link *)refCon;
+
 	switch (e->event) {
 	case btLibManagementEventACLConnectOutbound:
-		if (state != LINK_CONNECTING || sdpSock != -1 || rfSock != -1)
+		if (l->state != LINK_CONNECTING || l->sdpSock != -1 || l->rfSock != -1)
 			break;
-		/* the previous ACL link to the phone is still up (LinkClose leaves it): use it */
+		/* the previous ACL link to the phone is still up (LinkStop leaves it): use it */
 		if (e->status && e->status != btLibMeStatusMaxAclConnections)
-			Fail(e->status);
+			Fail(l, e->status);
 		else
-			StartSdp();
+			StartSdp(l);
 		break;
 	case btLibManagementEventACLDisconnect:
-		if (MemCmp(&e->eventData.bdAddr, &peer, sizeof(peer)) == 0)
-			Fail(e->status);
+		if (MemCmp(&e->eventData.bdAddr, &l->peer, sizeof(l->peer)) == 0)
+			Fail(l, e->status);
 		break;
 	default:
 		break;
 	}
 }
 
-Err LinkStart(const BtLibDeviceAddressType *addr)
+Err LinkOpenLib(Link *l)
 {
 	Err err;
 
-	if (state == LINK_CONNECTING || state == LINK_OPEN)
+	l->sdpSock = l->rfSock = -1;
+	l->state = LINK_IDLE;
+	if (l->libOpen)
 		return errNone;
-	LinkClose();
-	err = OpenLib(&ref);
+	err = OpenLib(&l->ref);
 	if (err)
 		return err;
-	libOpen = true;
-	BtLibRegisterManagementNotification(ref, ManagementEvent, 0);
-	peer = *addr;
-	rxHead = rxLen = txHead = txLen = 0;
-	sendBusy = false;
-	state = LINK_CONNECTING;
-	err = BtLibLinkConnect(ref, &peer);
-	if (err == btLibErrAlreadyConnected || err == btLibMeStatusMaxAclConnections)
-		StartSdp();
-	else if (err != btLibErrPending && err != errNone)
-		Fail(err);
+	l->libOpen = true;
+	BtLibRegisterManagementNotification(l->ref, ManagementEvent, (UInt32)l);
 	return errNone;
 }
 
-UInt8 LinkState(void)
+void LinkCloseLib(Link *l)
 {
-	return state;
-}
-
-Err LinkLastError(void)
-{
-	return lastErr;
-}
-
-void LinkClose(void)
-{
-	if (!libOpen)
+	if (!l->libOpen)
 		return;
-	CloseSockets(); /* CBA: the ACL link is left to drop by itself once idle */
-	BtLibUnregisterManagementNotification(ref, ManagementEvent);
-	BtLibClose(ref);
-	libOpen = false;
-	state = LINK_IDLE;
+	LinkStop(l);
+	BtLibUnregisterManagementNotification(l->ref, ManagementEvent);
+	BtLibClose(l->ref);
+	l->libOpen = false;
 }
 
-Boolean LinkIsOpen(void)
+void LinkStart(Link *l, const BtLibDeviceAddressType *addr)
 {
-	return state == LINK_OPEN;
-}
+	Err err;
 
-UInt16 LinkRead(void *buf, UInt16 cap)
-{
-	UInt8 *b = buf;
-	UInt16 n = 0;
-
-	while (n < cap && rxLen) {
-		b[n++] = rx[rxHead];
-		rxHead = (rxHead + 1) % RX_SIZE;
-		rxLen--;
+	if (l->state == LINK_CONNECTING || l->state == LINK_OPEN)
+		return;
+	CloseSockets(l);
+	l->peer = *addr;
+	l->txHead = l->txLen = 0;
+	l->sendBusy = false;
+	l->state = LINK_CONNECTING;
+	if (!l->libOpen) {
+		Fail(l, btLibErrNotOpen);
+		return;
 	}
-	return n;
+	err = BtLibLinkConnect(l->ref, &l->peer);
+	if (err == btLibErrAlreadyConnected || err == btLibMeStatusMaxAclConnections)
+		StartSdp(l);
+	else if (err != btLibErrPending && err != errNone)
+		Fail(l, err);
 }
 
-Boolean LinkSend(const void *buf, UInt16 len)
+void LinkStop(Link *l)
+{
+	CloseSockets(l);
+	l->state = LINK_IDLE;
+}
+
+Boolean LinkSend(Link *l, const void *buf, UInt16 len)
 {
 	const UInt8 *b = buf;
 	UInt16 i;
 
-	if (state != LINK_OPEN)
+	if (l->state != LINK_OPEN)
 		return false;
-	if (txLen + len > TX_SIZE)
-		return true; /* dropped, see TX_SIZE */
+	if (l->txLen + len > LINK_TX_SIZE)
+		return true; /* dropped, see LINK_TX_SIZE */
 	for (i = 0; i < len; i++)
-		tx[(txHead + txLen + i) % TX_SIZE] = b[i];
-	txLen += len;
-	KickSend();
+		l->tx[(l->txHead + l->txLen + i) % LINK_TX_SIZE] = b[i];
+	l->txLen += len;
+	KickSend(l);
 	return true;
+}
+
+Boolean LinkPoll(Link *l)
+{
+	(void)l;
+	return false;
 }

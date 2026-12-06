@@ -5,35 +5,16 @@
 #define DB_NAME  "PalmCompanion-Notif"
 #define DB_TYPE  'Noti'
 #define STORE_MAX 2000 /* CBA: history kept whole up to here, then the oldest goes; an archive if it ever matters */
-#define SEEN_MAX 128   /* CBA: active notifications tracked per dump; past it, nothing gets deactivated */
-
-static DmOpenRef db;
-static UInt32 seen[SEEN_MAX];
-static UInt16 seenCount;
-static Boolean seenOverflow;
-
-Err StoreOpen(void)
+DmOpenRef StoreOpen(void)
 {
-	Err err;
+	DmOpenRef db = DmOpenDatabaseByTypeCreator(DB_TYPE, appCreator, dmModeReadWrite);
 
-	db = DmOpenDatabaseByTypeCreator(DB_TYPE, appCreator, dmModeReadWrite);
-	if (db)
-		return errNone;
-	err = DmCreateDatabase(0, DB_NAME, appCreator, DB_TYPE, false);
-	if (err)
-		return err;
-	db = DmOpenDatabaseByTypeCreator(DB_TYPE, appCreator, dmModeReadWrite);
-	return db ? errNone : DmGetLastErr();
+	if (db || DmCreateDatabase(0, DB_NAME, appCreator, DB_TYPE, false))
+		return db;
+	return DmOpenDatabaseByTypeCreator(DB_TYPE, appCreator, dmModeReadWrite);
 }
 
-void StoreClose(void)
-{
-	if (db)
-		DmCloseDatabase(db);
-	db = NULL;
-}
-
-UInt16 StoreCount(void)
+UInt16 StoreCount(DmOpenRef db)
 {
 	return db ? DmNumRecords(db) : 0;
 }
@@ -52,7 +33,7 @@ void StoreView(const void *p, NotifView *v)
 	v->body = s;
 }
 
-MemHandle StoreLock(UInt16 index, NotifView *v)
+MemHandle StoreLock(DmOpenRef db, UInt16 index, NotifView *v)
 {
 	MemHandle h = DmQueryRecord(db, index);
 
@@ -61,7 +42,7 @@ MemHandle StoreLock(UInt16 index, NotifView *v)
 	return h;
 }
 
-MemHandle StoreCopy(UInt16 index)
+MemHandle StoreCopy(DmOpenRef db, UInt16 index)
 {
 	MemHandle src = DmQueryRecord(db, index), dst;
 	UInt32 size;
@@ -78,7 +59,7 @@ MemHandle StoreCopy(UInt16 index)
 	return dst;
 }
 
-static UInt32 headerAt(UInt16 index, NotifHdr *hdr)
+static UInt32 headerAt(DmOpenRef db, UInt16 index, NotifHdr *hdr)
 {
 	MemHandle h = DmQueryRecord(db, index);
 
@@ -88,49 +69,49 @@ static UInt32 headerAt(UInt16 index, NotifHdr *hdr)
 }
 
 /* CBA: linear scans; fine for a few thousand records, an id index if it ever crawls. */
-UInt16 StoreFind(UInt32 id)
+UInt16 StoreFind(DmOpenRef db, UInt32 id)
 {
-	UInt16 i, n = StoreCount();
+	UInt16 i, n = StoreCount(db);
 	NotifHdr hdr;
 
 	for (i = 0; i < n; i++)
-		if (headerAt(i, &hdr) == id)
+		if (headerAt(db, i, &hdr) == id)
 			return i;
 	return STORE_NONE;
 }
 
-static void markSeen(UInt32 id)
+static void markSeen(StoreSeen *seen, UInt32 id)
 {
-	if (seenCount < SEEN_MAX)
-		seen[seenCount++] = id;
+	if (seen->count < SEEN_MAX)
+		seen->ids[seen->count++] = id;
 	else
-		seenOverflow = true;
+		seen->overflow = true;
 }
 
-void StorePut(UInt32 id, const Char *app, const Char *conversation, const Char *sender, UInt32 posted,
-              Boolean canReply, const Char *body)
+void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const Char *conversation,
+              const Char *sender, UInt32 posted, Boolean canReply, const Char *body)
 {
 	UInt16 la = StrLen(app) + 1, lc = StrLen(conversation) + 1, ls = StrLen(sender) + 1, lb = StrLen(body) + 1;
 	UInt32 size = sizeof(NotifHdr) + la + lc + ls + lb, off;
-	UInt16 index = StoreFind(id), n;
+	UInt16 index = StoreFind(db, id), n;
 	NotifHdr hdr;
 	MemHandle h;
 	void *p;
 
 	if (!db)
 		return;
-	markSeen(id);
+	markSeen(seen, id);
 	hdr.flags = 0;
 	if (index != STORE_NONE) {
-		headerAt(index, &hdr); /* keep NF_READ */
+		headerAt(db, index, &hdr); /* keep NF_READ */
 		h = DmResizeRecord(db, index, size);
 		if (h)
 			h = DmGetRecord(db, index);
 	} else {
 		/* insert before the first older notification: newest first */
-		n = StoreCount();
+		n = StoreCount(db);
 		for (index = 0; index < n; index++) {
-			headerAt(index, &hdr);
+			headerAt(db, index, &hdr);
 			if (hdr.posted <= posted)
 				break;
 		}
@@ -156,16 +137,16 @@ void StorePut(UInt32 id, const Char *app, const Char *conversation, const Char *
 	MemHandleUnlock(h);
 	DmReleaseRecord(db, index, true);
 
-	while (StoreCount() > STORE_MAX)
-		DmRemoveRecord(db, StoreCount() - 1);
+	while (StoreCount(db) > STORE_MAX)
+		DmRemoveRecord(db, StoreCount(db) - 1);
 }
 
-static void setFlagAt(UInt16 index, UInt8 flag, Boolean on)
+static void setFlagAt(DmOpenRef db, UInt16 index, UInt8 flag, Boolean on)
 {
 	NotifHdr hdr;
 	MemHandle h;
 
-	headerAt(index, &hdr);
+	headerAt(db, index, &hdr);
 	if (((hdr.flags & flag) != 0) == on)
 		return;
 	hdr.flags = (UInt8)(on ? hdr.flags | flag : hdr.flags & ~flag);
@@ -175,34 +156,34 @@ static void setFlagAt(UInt16 index, UInt8 flag, Boolean on)
 	DmReleaseRecord(db, index, true);
 }
 
-void StoreSetFlag(UInt32 id, UInt8 flag, Boolean on)
+void StoreSetFlag(DmOpenRef db, UInt32 id, UInt8 flag, Boolean on)
 {
-	UInt16 index = StoreFind(id);
+	UInt16 index = StoreFind(db, id);
 
 	if (index != STORE_NONE)
-		setFlagAt(index, flag, on);
+		setFlagAt(db, index, flag, on);
 }
 
-void StoreDumpBegin(void)
+void StoreDumpBegin(StoreSeen *seen)
 {
-	seenCount = 0;
-	seenOverflow = false;
+	seen->count = 0;
+	seen->overflow = false;
 }
 
-void StoreDumpEnd(void)
+void StoreDumpEnd(DmOpenRef db, StoreSeen *seen)
 {
-	UInt16 i, j, n = StoreCount();
+	UInt16 i, j, n = StoreCount(db);
 	NotifHdr hdr;
 
-	if (seenOverflow)
+	if (seen->overflow)
 		return;
 	for (i = 0; i < n; i++) {
-		headerAt(i, &hdr);
+		headerAt(db, i, &hdr);
 		if (!(hdr.flags & NF_ACTIVE))
 			continue;
-		for (j = 0; j < seenCount && seen[j] != hdr.id; j++)
+		for (j = 0; j < seen->count && seen->ids[j] != hdr.id; j++)
 			;
-		if (j == seenCount)
-			setFlagAt(i, NF_ACTIVE, false);
+		if (j == seen->count)
+			setFlagAt(db, i, NF_ACTIVE, false);
 	}
 }

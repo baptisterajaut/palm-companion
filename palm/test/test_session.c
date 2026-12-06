@@ -14,65 +14,74 @@ static void rec(const char *s)
 	strcat(log_, "\n");
 }
 
-void pc_host_send(const char *line, uint16_t len)
+void pc_host_send(void *host, const char *line, uint16_t len)
 {
 	char b[PC_MAX_LINE + 8];
+	CHECK(host != NULL);
 	sprintf(b, "> %.*s", (int)len - 1, line); /* without the LF */
 	CHECK(line[len - 1] == '\n');
 	rec(b);
 }
 
-void pc_host_close(const char *reason)
+void pc_host_close(void *host, const char *reason)
 {
 	char b[128];
 	sprintf(b, "close %s", reason);
+	CHECK(host != NULL);
 	rec(b);
 }
 
-void pc_host_time(uint32_t now, int32_t tz)
+void pc_host_time(void *host, uint32_t now, int32_t tz)
 {
 	char b[64];
 	sprintf(b, "time %lu %ld", (unsigned long)now, (long)tz);
+	CHECK(host != NULL);
 	rec(b);
 }
 
-void pc_host_notif(uint32_t id, const char *app, const char *conv, const char *sender, uint32_t posted,
+void pc_host_notif(void *host, uint32_t id, const char *app, const char *conv, const char *sender, uint32_t posted,
                    uint8_t can_reply, const char *body)
 {
 	char b[2048];
 	sprintf(b, "notif %lu %s|%s|%s|%lu|%d|%s", (unsigned long)id, app, conv, sender, (unsigned long)posted,
 	        can_reply, body);
+	CHECK(host != NULL);
 	rec(b);
 }
 
-void pc_host_notif_del(uint32_t id)
+void pc_host_notif_del(void *host, uint32_t id)
 {
 	char b[32];
 	sprintf(b, "del %lu", (unsigned long)id);
+	CHECK(host != NULL);
 	rec(b);
 }
 
-void pc_host_dump_end(void)
+void pc_host_dump_end(void *host)
 {
+	CHECK(host != NULL);
 	rec("dump_end");
 }
 
-void pc_host_call(const char *state, const char *name, const char *number)
+void pc_host_call(void *host, const char *state, const char *name, const char *number)
 {
 	char b[256];
 	sprintf(b, "call %s|%s|%s", state, name, number);
+	CHECK(host != NULL);
 	rec(b);
 }
 
-void pc_host_acked(uint32_t seq)
+void pc_host_acked(void *host, uint32_t seq)
 {
 	char b[32];
 	sprintf(b, "acked %lu", (unsigned long)seq);
+	CHECK(host != NULL);
 	rec(b);
 }
 
-void pc_host_saved_changed(void)
+void pc_host_saved_changed(void *host)
 {
+	CHECK(host != NULL);
 	saves++;
 }
 
@@ -96,7 +105,7 @@ static void test_handshake_and_dump(void)
 	pc_saved sv;
 
 	memset(&sv, 0, sizeof(sv));
-	pc_session_init(&s, &sv);
+	pc_session_init(&s, &sv, &s);
 	reset();
 	pc_session_start(&s, "Treo 650");
 	feed(&s, "NOTIF\t1\tA\t\tB\t5\t\tearly"); /* before the phone's HELLO: ignored */
@@ -126,7 +135,7 @@ static void test_bad_version(void)
 	pc_saved sv;
 
 	memset(&sv, 0, sizeof(sv));
-	pc_session_init(&s, &sv);
+	pc_session_init(&s, &sv, &s);
 	reset();
 	pc_session_start(&s, "T");
 	feed(&s, "HELLO\t2\tAndroid\t0");
@@ -142,7 +151,7 @@ static void test_actions_queue_and_resend(void)
 	int i;
 
 	memset(&sv, 0, sizeof(sv));
-	pc_session_init(&s, &sv);
+	pc_session_init(&s, &sv, &s);
 	reset();
 	/* offline, no counter yet: the action waits unnumbered */
 	CHECK(pc_session_reply(&s, 7, "Oui\tbien"));
@@ -190,7 +199,7 @@ static void test_reply_cut(void)
 	char big[PC_REPLY_MAX + 50];
 
 	memset(&sv, 0, sizeof(sv));
-	pc_session_init(&s, &sv);
+	pc_session_init(&s, &sv, &s);
 	memset(big, '\\', sizeof(big) - 1); /* worst case: every byte escaped */
 	big[sizeof(big) - 1] = 0;
 	pc_session_start(&s, "T");

@@ -2,8 +2,10 @@
  * No libc beyond <stdint.h>: Palm OS has no standard library. */
 #include "proto.h"
 
+/* Names inline, not pointers: a table of pointers is data reached through A5 on the Palm, and this code also
+ * runs from system callbacks after the app has exited (src/engine.c). */
 static const struct {
-	const char *type;
+	char type[10];
 	uint8_t count;
 } arity[] = {
 	{"HELLO", 4}, {"TIME", 3}, {"NOTIF", 8}, {"NOTIF_DEL", 2}, {"REPLY", 4},
@@ -160,12 +162,17 @@ int pc_parse_int(const char *s, int32_t *out)
 
 const char *pc_result_name(int result)
 {
-	static const char *const names[] = {
-		"ok", "empty", "too_long", "bad_byte", "too_many_fields", "bad_escape", "bad_type", "arity"
-	};
-	if (result < 0 || result > PC_ARITY)
-		return "?";
-	return names[result];
+	switch (result) { /* not a table of pointers: see arity */
+	case PC_OK: return "ok";
+	case PC_EMPTY: return "empty";
+	case PC_TOO_LONG: return "too_long";
+	case PC_BAD_BYTE: return "bad_byte";
+	case PC_TOO_MANY_FIELDS: return "too_many_fields";
+	case PC_BAD_ESCAPE: return "bad_escape";
+	case PC_BAD_TYPE: return "bad_type";
+	case PC_ARITY: return "arity";
+	default: return "?";
+	}
 }
 
 void pc_lines_init(pc_lines *l)

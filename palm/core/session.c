@@ -1,9 +1,6 @@
 /* Palm side of a protocol v1 session. See session.h. */
 #include "session.h"
 
-/* Statics, not locals: the Palm stack is only a few KB. */
-static char out[PC_MAX_LINE];
-
 static int str_eq(const char *a, const char *b)
 {
 	while (*a && *a == *b) {
@@ -29,15 +26,15 @@ static char *u32_str(uint32_t v, char *buf)
 	return buf;
 }
 
-static void send_fields(const char *const *fields, uint8_t count)
+static void send_fields(pc_session *s, const char *const *fields, uint8_t count)
 {
-	uint16_t len = pc_format(fields, count, out, sizeof(out));
+	uint16_t len = pc_format(fields, count, s->out, sizeof(s->out));
 
 	if (len)
-		pc_host_send(out, len);
+		pc_host_send(s->host, s->out, len);
 }
 
-static void send_action(const pc_action *a)
+static void send_action(pc_session *s, const pc_action *a)
 {
 	char seq[11], id[11];
 	const char *f[4];
@@ -48,17 +45,17 @@ static void send_action(const pc_action *a)
 		f[0] = "REPLY";
 		f[2] = u32_str(a->id, id);
 		f[3] = a->text;
-		send_fields(f, 4);
+		send_fields(s, f, 4);
 		break;
 	case PC_ACT_DISMISS:
 		f[0] = "DISMISS";
 		f[2] = u32_str(a->id, id);
-		send_fields(f, 3);
+		send_fields(s, f, 3);
 		break;
 	case PC_ACT_CALL:
 		f[0] = "CALL_ACT";
 		f[2] = a->text;
-		send_fields(f, 3);
+		send_fields(s, f, 3);
 		break;
 	}
 }
@@ -80,9 +77,9 @@ static int add_action(pc_session *s, uint8_t type, uint32_t id, const char *text
 		n++;
 	}
 	a->text[n] = 0;
-	pc_host_saved_changed();
+	pc_host_saved_changed(s->host);
 	if (s->state == PC_SESSION_LIVE && a->seq)
-		send_action(a);
+		send_action(s, a);
 	return 1;
 }
 
@@ -98,7 +95,7 @@ static void got_time(pc_session *s, uint32_t now)
 	sv->last_seq = now;
 	for (i = 0; i < sv->count; i++)
 		sv->queue[i].seq = ++sv->last_seq;
-	pc_host_saved_changed();
+	pc_host_saved_changed(s->host);
 }
 
 static void got_ack(pc_session *s, uint32_t seq)
@@ -112,13 +109,14 @@ static void got_ack(pc_session *s, uint32_t seq)
 	if (j == sv->count)
 		return; /* already acked: a resend crossed the first ACK */
 	sv->count = j;
-	pc_host_acked(seq);
-	pc_host_saved_changed();
+	pc_host_acked(s->host, seq);
+	pc_host_saved_changed(s->host);
 }
 
-void pc_session_init(pc_session *s, pc_saved *saved)
+void pc_session_init(pc_session *s, pc_saved *saved, void *host)
 {
 	s->saved = saved;
+	s->host = host;
 	s->state = PC_SESSION_OFF;
 }
 
@@ -131,7 +129,7 @@ void pc_session_start(pc_session *s, const char *device)
 	f[1] = "1";
 	f[2] = device;
 	f[3] = "0";
-	send_fields(f, 4);
+	send_fields(s, f, 4);
 }
 
 void pc_session_stop(pc_session *s)
@@ -158,7 +156,7 @@ void pc_session_line(pc_session *s, char *line, uint16_t len)
 			return;
 		if (!pc_parse_uint(m.field[1], &u) || u != 1) {
 			s->state = PC_SESSION_OFF;
-			pc_host_close("Version du protocole incompatible");
+			pc_host_close(s->host, "Version du protocole incompatible");
 			return;
 		}
 		s->state = PC_SESSION_DUMP;
@@ -166,7 +164,7 @@ void pc_session_line(pc_session *s, char *line, uint16_t len)
 	}
 	if (str_eq(t, "TIME")) {
 		if (pc_parse_uint(m.field[1], &u) && pc_parse_int(m.field[2], &i)) {
-			pc_host_time(u, i);
+			pc_host_time(s->host, u, i);
 			got_time(s, u);
 		}
 	} else if (str_eq(t, "NOTIF")) {
@@ -175,13 +173,13 @@ void pc_session_line(pc_session *s, char *line, uint16_t len)
 			for (t = m.field[6]; *t; t++)
 				if (*t == 'r')
 					reply = 1;
-			pc_host_notif(u, m.field[2], m.field[3], m.field[4], u2, reply, m.field[7]);
+			pc_host_notif(s->host, u, m.field[2], m.field[3], m.field[4], u2, reply, m.field[7]);
 		}
 	} else if (str_eq(t, "NOTIF_DEL")) {
 		if (pc_parse_uint(m.field[1], &u))
-			pc_host_notif_del(u);
+			pc_host_notif_del(s->host, u);
 	} else if (str_eq(t, "CALL")) {
-		pc_host_call(m.field[1], m.field[2], m.field[3]);
+		pc_host_call(s->host, m.field[1], m.field[2], m.field[3]);
 	} else if (str_eq(t, "ACK")) {
 		if (pc_parse_uint(m.field[1], &u))
 			got_ack(s, u);
@@ -189,10 +187,10 @@ void pc_session_line(pc_session *s, char *line, uint16_t len)
 		if (s->state != PC_SESSION_DUMP)
 			return;
 		s->state = PC_SESSION_LIVE;
-		pc_host_dump_end();
+		pc_host_dump_end(s->host);
 		for (n = 0; n < s->saved->count; n++)
 			if (s->saved->queue[n].seq)
-				send_action(&s->saved->queue[n]);
+				send_action(s, &s->saved->queue[n]);
 	}
 	/* HELLO again, or Palm-to-phone types: ignored. */
 }

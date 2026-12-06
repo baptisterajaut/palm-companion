@@ -1,8 +1,12 @@
 /* Stand-in for src/link.c in the emulator, which has no Bluetooth: one "phone" whose session replays
  * a canned state dump, cut in small reads, and acknowledges every action the Palm sends.
+ * The app's event loop drives it through LinkPoll (the real link is driven by BtLib callbacks). Globals are
+ * fine here, it only runs while the app is in front; the script position is kept in a Feature, as the engine
+ * stays connected across launches while globals start over.
  * Matches test/notif_fixture.py: 105 updated, 104 absent from the dump, 103 deleted live, 200 and 201 new.
  * Build: make fake -> build/companion-fake.prc */
-#include "link.h"
+#include "link.h" /* PalmOS.h first: app.h's prefVersion would clash with Preferences.h */
+#include "app.h"
 
 #define T "1796560000" /* 2026-12-06, phone clock */
 
@@ -17,7 +21,8 @@ static const Char script[] =
 	"NOTIF\t201\tWhatsApp\tFoot du jeudi\tKarim\t1796559995\tr\tQui ram\xe8ne le ballon ?\n"
 	"NOTIF_DEL\t103\n";
 
-static UInt8 state;
+#define ftrFakePos 1 /* Feature (appCreator, 1): script position */
+
 static UInt16 pos;
 static Char acks[256];
 static UInt16 ackLen, ackPos;
@@ -37,63 +42,68 @@ Err LinkDiscover(BtLibDeviceAddressType *addr)
 	return errNone;
 }
 
-Err LinkStart(const BtLibDeviceAddressType *addr)
+Err LinkOpenLib(Link *l)
 {
-	(void)addr;
-	state = LINK_CONNECTING; /* opens on the next LinkState(), like a real connect a few events later */
-	pos = 0;
-	ackLen = ackPos = 0;
+	l->libOpen = true;
+	l->state = LINK_IDLE;
 	return errNone;
 }
 
-UInt8 LinkState(void)
+void LinkCloseLib(Link *l)
 {
-	UInt8 st = state;
-
-	if (state == LINK_CONNECTING)
-		state = LINK_OPEN;
-	return st;
+	LinkStop(l);
+	l->libOpen = false;
 }
 
-Err LinkLastError(void)
+void LinkStart(Link *l, const BtLibDeviceAddressType *addr)
 {
-	return 0;
+	l->peer = *addr;
+	l->state = LINK_CONNECTING; /* opens on the next LinkPoll, like a real connect a few events later */
+	pos = 0;
+	FtrSet(appCreator, ftrFakePos, 0);
+	ackLen = ackPos = 0;
 }
 
-void LinkClose(void)
+void LinkStop(Link *l)
 {
-	state = LINK_IDLE;
+	l->state = LINK_IDLE;
 }
 
-Boolean LinkIsOpen(void)
+Boolean LinkPoll(Link *l)
 {
-	return state == LINK_OPEN;
-}
-
-UInt16 LinkRead(void *buf, UInt16 cap)
-{
+	UInt8 b[7];
 	UInt16 n = 0;
-	UInt8 *b = buf;
+	UInt32 saved;
 
-	if (state != LINK_OPEN)
-		return 0;
+	if (l->state == LINK_CONNECTING) {
+		l->state = LINK_OPEN;
+		LinkOpened(l);
+		return true;
+	}
+	if (l->state != LINK_OPEN)
+		return false;
+	if (FtrGet(appCreator, ftrFakePos, &saved) == errNone)
+		pos = (UInt16)saved;
 	if (pos == 0 || script[pos - 1] == '\n') /* acks only between script lines */
-		while (n < cap && ackPos < ackLen)
+		while (n < sizeof(b) && ackPos < ackLen)
 			b[n++] = (UInt8)acks[ackPos++];
-	while (n < cap && n < 7 && script[pos]) { /* small reads: lines arrive split */
+	while (n < sizeof(b) && script[pos]) { /* small reads: lines arrive split */
 		b[n++] = (UInt8)script[pos++];
 		if (b[n - 1] == '\n')
 			break;
 	}
-	return n;
+	FtrSet(appCreator, ftrFakePos, pos);
+	if (n)
+		LinkReceived(l, b, n);
+	return script[pos] || ackPos < ackLen;
 }
 
 /* Acks "REPLY\t<seq>\t..." and "DISMISS\t<seq>\t...". */
-Boolean LinkSend(const void *buf, UInt16 len)
+Boolean LinkSend(Link *l, const void *buf, UInt16 len)
 {
 	const Char *s = buf, *p;
 
-	if (state != LINK_OPEN)
+	if (l->state != LINK_OPEN)
 		return false;
 	if (StrNCompare(s, "REPLY\t", 6) && StrNCompare(s, "DISMISS\t", 8))
 		return true;

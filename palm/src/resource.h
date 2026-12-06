@@ -21,5 +21,6 @@
 #define PhoneCancelBtn   1203
 
 #define InfoAlert        2000
+#define NotifAlert       2001 /* the popup over other apps: 0 = Voir, 1 = Fermer */
 
 #endif

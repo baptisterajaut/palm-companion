@@ -1,4 +1,5 @@
-/* Notification history: one PDB record per notification, newest posted first. */
+/* Notification history: one PDB record per notification, newest posted first.
+ * No globals: the engine (engine.c) writes it from system callbacks after the app has exited. */
 #ifndef STORE_H
 #define STORE_H
 
@@ -9,6 +10,15 @@
 #define NF_READ   0x04 /* opened on the Palm */
 
 #define STORE_NONE 0xFFFF
+#define SEEN_MAX 128   /* CBA: active notifications tracked per dump; past it, nothing gets deactivated */
+
+/* Notifications received during a state dump. */
+typedef struct {
+	UInt32 ids[SEEN_MAX];
+	UInt16 count;
+	Boolean overflow;
+	UInt8 pad;
+} StoreSeen;
 
 /* Record layout: this header, then app, conversation, sender and body, each NUL-terminated. */
 typedef struct {
@@ -24,23 +34,23 @@ typedef struct {
 	const Char *app, *conversation, *sender, *body;
 } NotifView;
 
-Err StoreOpen(void);
-void StoreClose(void);
-UInt16 StoreCount(void);
-UInt16 StoreFind(UInt32 id); /* index, or STORE_NONE */
+/* Opens the history read-write, creating it if needed. NULL on failure. Close with DmCloseDatabase. */
+DmOpenRef StoreOpen(void);
+UInt16 StoreCount(DmOpenRef db);
+UInt16 StoreFind(DmOpenRef db, UInt32 id); /* index, or STORE_NONE */
 /* Locks record index and fills v. Unlock with MemHandleUnlock on the result. */
-MemHandle StoreLock(UInt16 index, NotifView *v);
+MemHandle StoreLock(DmOpenRef db, UInt16 index, NotifView *v);
 /* Fills v from a record image (header + strings) at p. */
 void StoreView(const void *p, NotifView *v);
 /* Copy of record index in a new unlocked handle, for a form to keep while the store changes. */
-MemHandle StoreCopy(UInt16 index);
+MemHandle StoreCopy(DmOpenRef db, UInt16 index);
 
-void StorePut(UInt32 id, const Char *app, const Char *conversation, const Char *sender, UInt32 posted,
-              Boolean canReply, const Char *body);
-void StoreSetFlag(UInt32 id, UInt8 flag, Boolean on);
+void StorePut(DmOpenRef db, StoreSeen *seen, UInt32 id, const Char *app, const Char *conversation,
+              const Char *sender, UInt32 posted, Boolean canReply, const Char *body);
+void StoreSetFlag(DmOpenRef db, UInt32 id, UInt8 flag, Boolean on);
 
 /* State dump: notifications not received between these calls are no longer active on the phone. */
-void StoreDumpBegin(void);
-void StoreDumpEnd(void);
+void StoreDumpBegin(StoreSeen *seen);
+void StoreDumpEnd(DmOpenRef db, StoreSeen *seen);
 
 #endif
