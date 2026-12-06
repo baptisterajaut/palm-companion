@@ -3,6 +3,7 @@
  * Serial Port channel (BtLibSdpGetServerChannelByUuid, :803), RFCOMM connect (BtLibSocketConnect, :631).
  * Sends go one at a time, below the socket MTU, each waiting for its SendComplete (:665-687). */
 #include "link.h"
+#include "app.h"
 
 #define RX_CREDITS 8
 
@@ -42,7 +43,7 @@ Err LinkDiscover(BtLibDeviceAddressType *addr)
 
 	if (err)
 		return err;
-	err = BtLibDiscoverSingleDevice(r, "Choisir le t\xe9l\xe9phone", NULL, 0, addr, false, false);
+	err = BtLibDiscoverSingleDevice(r, TR("Choose the phone", "Choisir le t\xe9l\xe9phone"), NULL, 0, addr, false, false);
 	BtLibClose(r);
 	return err;
 }
