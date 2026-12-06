@@ -203,9 +203,9 @@ static void StatusText(Char *s)
 		return;
 	}
 	if (!gEng->config.hasPhone)
-		StrCopy(s, "Aucun t\xe9l\xe9phone (Menu)");
+		StrCopy(s, "Aucun t\xe9l\xe9phone choisi");
 	else if (!gEng->running)
-		StrPrintF(s, "D\xe9\x63onnect\xe9 de %s (Menu)", name);
+		StrCopy(s, "D\xe9\x63onnect\xe9 (Options > Connecter)");
 	else if (gEng->link.state == LINK_CONNECTING)
 		StrPrintF(s, "Connexion \xe0 %s...", name);
 	else if (gEng->link.state == LINK_OPEN && gEng->session.state == PC_SESSION_LIVE)
@@ -213,9 +213,9 @@ static void StatusText(Char *s)
 	else if (gEng->link.state == LINK_OPEN)
 		StrPrintF(s, "Synchronisation avec %s...", name);
 	else
-		StrPrintF(s, "Pas de liaison avec %s (%x)", name, gEng->link.lastErr);
+		StrPrintF(s, "%s injoignable (%x)", name, gEng->link.lastErr);
 	if (gEng->saved.count)
-		StrPrintF(s + StrLen(s), ", %u en attente", gEng->saved.count);
+		StrPrintF(s + StrLen(s), ", %u \xe0 envoyer", gEng->saved.count);
 }
 
 /* Nothing to say: connected, live, nothing waiting, no note. The list then takes the status line's room. */
@@ -499,7 +499,7 @@ static Boolean PickPhone(void)
 	if (n) {
 		for (i = 0; i < n; i++)
 			gPeerNames[i] = gPeers[i].name;
-		gPeerNames[n] = "Rechercher...";
+		gPeerNames[n] = "Autre appareil...";
 		frm = FrmInitForm(PhoneForm);
 		FrmSetActiveForm(frm);
 		lst = GetObject(frm, PhoneList);
@@ -854,13 +854,13 @@ static void ShowThreadText(FormType *frm, Boolean draw, Boolean keep)
 static Boolean ActionDone(Boolean queued, const Char *sent, const Char *waiting)
 {
 	if (!queued) {
-		FrmCustomAlert(InfoAlert, "Trop d'actions en attente du t\xe9l\xe9phone. Connectez-vous d'abord.", "", "");
+		FrmCustomAlert(InfoAlert, "Trop d'actions \xe0 envoyer. Reconnecte d'abord le t\xe9l\xe9phone.", "", "");
 		return false;
 	}
 	if (gEng->session.state == PC_SESSION_LIVE)
 		StrCopy(gNote, sent);
 	else
-		StrPrintF(gNote, "%s (%u en attente)", waiting, gEng->saved.count);
+		StrPrintF(gNote, "%s (%u \xe0 envoyer)", waiting, gEng->saved.count);
 	DrawStatus();
 	return true;
 }
@@ -923,7 +923,7 @@ static void Reply(FormType *frm)
 	if (!gReplyId || !text || !*text)
 		return;
 	if (!EngineReply(gEng, gReplyId, text)) {
-		FrmCustomAlert(InfoAlert, "Trop d'actions en attente du t\xe9l\xe9phone. Connectez-vous d'abord.", "", "");
+		FrmCustomAlert(InfoAlert, "Trop d'actions \xe0 envoyer. Reconnecte d'abord le t\xe9l\xe9phone.", "", "");
 		return;
 	}
 	StoreAddEcho(gDb, gReplyApp, gReplyConv, gReplySender, NowUnix(), gReplyThread, text);
@@ -934,7 +934,7 @@ static void Reply(FormType *frm)
 	DrawNoReply();
 	DrawDetailTitle();
 	if (gEng->session.state != PC_SESSION_LIVE)
-		DrawTitleRight("en attente", false);
+		DrawTitleRight("hors ligne", false);
 }
 
 /* ---- thread actions ---- */
@@ -1084,7 +1084,7 @@ static void NextUnreadHere(FormType *frm)
 	UInt32 key = NextUnread(gThreadKey);
 
 	if (!key) {
-		DrawTitleRight("rien de non lu", false);
+		DrawTitleRight("tout est lu", false);
 		return;
 	}
 	SetDraft(gOpenKey, FldGetTextPtr(GetObject(frm, DetailReply)));
@@ -1271,7 +1271,7 @@ static UInt32 SelectedKey(FormType *frm)
 
 	if (sel != noListSelection && sel < (Int16)gThreadCount)
 		return gThreads[sel].key;
-	Note("Aucun fil choisi");
+	Note("Choisis d'abord un fil");
 	return 0;
 }
 
@@ -1290,7 +1290,7 @@ static void OpenNextUnread(void)
 	if (key)
 		ShowThread(key);
 	else
-		Note("Rien de non lu");
+		Note("Tout est lu");
 }
 
 /* After a change to the history made here (the engine's changes redraw by themselves). */
@@ -1389,7 +1389,7 @@ static Boolean MainHandleEvent(EventType *e)
 			if (MarkUnread(key))
 				Redraw();
 			else
-				Note("D\xe9j\xe0 effac\xe9 du t\xe9l\xe9phone");
+				Note("Notification d\xe9j\xe0 ferm\xe9\x65");
 			return true;
 		case MenuAllRead:
 			MarkAllRead();

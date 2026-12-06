@@ -87,7 +87,7 @@ class LinkService : Service() {
                     Thread({ serve(sock) }, "spp-session").start()
                 }
             } catch (e: IOException) {
-                setStatus("Bluetooth indisponible: ${e.message}")
+                setStatus("Bluetooth indisponible : ${e.message}")
             } catch (e: SecurityException) {
                 setStatus("Permission Bluetooth manquante")
             }
@@ -129,7 +129,7 @@ class LinkService : Service() {
         })
         val writer = Thread({ write(sock, outbox) }, "spp-writer").apply { start() }
         synchronized(Hub.lock) { Hub.session = session }
-        setStatus("Palm connecté: $name")
+        setStatus("Palm connecté : $name")
         val lines = LineSplitter()
         val buf = ByteArray(1024)
         try {

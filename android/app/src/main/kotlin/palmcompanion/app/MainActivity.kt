@@ -46,7 +46,7 @@ class MainActivity : Activity() {
         root.addView(button("Autoriser Bluetooth et notifications") {
             requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS), 1)
         })
-        root.addView(button("Associer le Treo") { pickTreo() })
+        root.addView(button("Associer le Palm") { pickTreo() })
         root.addView(button("Accès aux notifications") {
             startActivity(
                 Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
@@ -56,7 +56,7 @@ class MainActivity : Activity() {
         root.addView(button("Démarrer la liaison") { startForegroundService(Intent(this, LinkService::class.java)) })
         root.addView(button("Notification de test") { TestNotif.post(this) })
         root.addView(Switch(this).apply {
-            text = "Relayer toutes les apps"
+            text = "Relayer toutes les applis"
             isChecked = Hub.forwardAll
             setOnCheckedChangeListener { _, on -> Hub.forwardAll = on; showApps() }
         })
@@ -109,10 +109,10 @@ class MainActivity : Activity() {
         } catch (e: SecurityException) {
             return toastStatus("Autorise d'abord le Bluetooth")
         }
-        if (bonded.isEmpty()) return toastStatus("Appaire d'abord le Treo dans les réglages Bluetooth")
+        if (bonded.isEmpty()) return toastStatus("Appaire d'abord le Palm dans les réglages Bluetooth")
         val names = bonded.map { d -> (try { d.name } catch (e: SecurityException) { null } ?: "?") + "  " + d.address }
         AlertDialog.Builder(this)
-            .setTitle("Quel appareil est le Treo ?")
+            .setTitle("Quel appareil est le Palm ?")
             .setItems(names.toTypedArray()) { _, i -> associate(bonded[i].address) }
             .show()
     }
