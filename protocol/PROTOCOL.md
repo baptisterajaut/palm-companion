@@ -92,8 +92,8 @@ Field counts include the type.
 Rules:
 
 - The phone is the source of truth. A `NOTIF` for a known `id` replaces it. A notification the Palm knows but that is absent from the state dump (between `HELLO` and `STATE_END`) is no longer active on the phone (the Palm keeps it in its history, marked as handled).
-- Palm actions carry a `seq` that increases by one per action and is kept across app launches. The Palm keeps an action until its `ACK`; the phone remembers the highest `seq` it carried out and treats any `seq` up to it as already done, acknowledging it again.
-- A Palm that has lost its counter (reinstall, reset) restarts it from the current Unix time, which is above any counter used before.
+- Palm actions carry a `seq` that increases by one per action and is kept across app launches. The Palm keeps an action until its `ACK`; the phone remembers, **per Palm** (Bluetooth address), the highest `seq` it carried out and treats any `seq` up to it as already done, acknowledging it again.
+- A Palm that has lost its counter (reinstall, reset) restarts it from the `now` of the phone's `TIME`, not from its own clock (a reset Palm clock can be years behind). Until it gets a `TIME`, it queues new actions unnumbered.
 - The phone never reuses a notification `id`, across restarts included: the Palm keys its history on it.
 - A messaging notification gives one `NOTIF` per message, each with its own `id`; they share `conversation`. A message that the phone notification drops while the conversation stays unread keeps its `id` and stays active until the whole notification goes.
 - `HELLO` with a different `version`: the receiver shows an error and closes the link.

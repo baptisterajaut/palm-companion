@@ -26,6 +26,19 @@ object Hub {
     @Volatile
     var listener: NotifListener? = null
 
+    @Volatile
+    var rebindPending = false
+
+    /**
+     * Unbinds then rebinds the notification listener. Android decides whether a listener may see one-time
+     * codes when it binds, so a new companion association only takes effect after a rebind.
+     */
+    fun rebindListener() {
+        val l = listener ?: return
+        rebindPending = true
+        l.requestUnbind()
+    }
+
     /** Last connection state, for the settings screen. */
     @Volatile
     var status: String = "Palm non connecté"
@@ -39,9 +52,10 @@ object Hub {
         }
     }
 
-    var lastSeq: Long
-        get() = prefs.getLong("lastSeq", 0)
-        set(v) = prefs.edit().putLong("lastSeq", v).apply()
+    /** Highest action seq carried out, per Palm (Bluetooth address): each Palm numbers its own actions. */
+    fun lastSeq(address: String) = prefs.getLong("lastSeq/$address", 0)
+
+    fun setLastSeq(address: String, v: Long) = prefs.edit().putLong("lastSeq/$address", v).apply()
 
     /** Relay every app (test mode), or only [allowed]. */
     var forwardAll: Boolean

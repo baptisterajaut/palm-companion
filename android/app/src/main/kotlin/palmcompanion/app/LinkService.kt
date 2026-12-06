@@ -93,7 +93,8 @@ class LinkService : Service() {
 
     /** Runs one Palm session until the link drops. */
     private fun serve(sock: BluetoothSocket) {
-        val name = try { sock.remoteDevice.name } catch (e: SecurityException) { null } ?: sock.remoteDevice.address
+        val address = sock.remoteDevice.address
+        val name = try { sock.remoteDevice.name } catch (e: SecurityException) { null } ?: address
         val out = sock.outputStream
         val session = PhoneSession(object : PhoneSession.Host {
             override fun send(line: ByteArray) = out.write(line) // CBA: blocking write under Hub.lock; a stalled link stalls the listener too
@@ -106,8 +107,8 @@ class LinkService : Service() {
             override fun dismiss(id: Long) = withKey(id) { l, k -> l.dismiss(k) }
             override fun callAction(action: String) = Hub.log("CBA: call control comes in phase 5 ($action)")
             override var lastSeq: Long
-                get() = Hub.lastSeq
-                set(v) { Hub.lastSeq = v }
+                get() = Hub.lastSeq(address)
+                set(v) { Hub.setLastSeq(address, v) }
         })
         synchronized(Hub.lock) { Hub.session = session }
         setStatus("Palm connecté: $name")

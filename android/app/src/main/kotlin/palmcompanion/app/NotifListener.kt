@@ -2,7 +2,9 @@ package palmcompanion.app
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.app.Person
 import android.app.RemoteInput
+import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
@@ -21,6 +23,10 @@ class NotifListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         if (Hub.listener === this) Hub.listener = null
+        if (Hub.rebindPending) { // see Hub.rebindListener
+            Hub.rebindPending = false
+            requestRebind(ComponentName(this, NotifListener::class.java))
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -35,7 +41,7 @@ class NotifListener : NotificationListenerService() {
 
     private fun relayed(sbn: StatusBarNotification): Boolean {
         val n = sbn.notification
-        return sbn.packageName != packageName &&
+        return (sbn.packageName != packageName || n.channelId == TestNotif.CHANNEL) &&
             n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_GROUP_SUMMARY) == 0 &&
             Hub.relays(sbn.packageName)
     }
@@ -58,8 +64,10 @@ class NotifListener : NotificationListenerService() {
         if (messages != null) {
             val conversation = x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString() ?: title
             val list = Notification.MessagingStyle.Message.getMessagesFromBundleArray(messages)
+            // A message with no sender is the phone owner's own (e.g. a reply sent from the Palm).
+            val self = x.getParcelable(Notification.EXTRA_MESSAGING_PERSON, Person::class.java)?.name?.toString() ?: ""
             return list.map { m ->
-                val sender = m.senderPerson?.name?.toString() ?: ""
+                val sender = m.senderPerson?.name?.toString() ?: self
                 "${m.timestamp}/$sender/${m.text.hashCode()}" to
                     Notif(app, conversation, sender, m.timestamp / 1000, canReply, m.text?.toString() ?: "")
             }

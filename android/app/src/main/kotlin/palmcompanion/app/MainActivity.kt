@@ -16,6 +16,8 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
+import android.view.WindowInsets
+import android.widget.Toast
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
@@ -32,7 +34,13 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Hub.init(this)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32) }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // Android 15+ draws apps edge to edge: keep the content clear of the status and navigation bars.
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            v.setPadding(bars.left + 32, bars.top + 32, bars.right + 32, bars.bottom + 32)
+            insets
+        }
         status = TextView(this).apply { textSize = 16f }
         root.addView(status)
         root.addView(button("Autoriser Bluetooth et notifications") {
@@ -46,6 +54,7 @@ class MainActivity : Activity() {
             )
         })
         root.addView(button("Démarrer la liaison") { startForegroundService(Intent(this, LinkService::class.java)) })
+        root.addView(button("Notification de test") { TestNotif.post(this) })
         root.addView(Switch(this).apply {
             text = "Relayer toutes les apps"
             isChecked = Hub.forwardAll
@@ -61,10 +70,23 @@ class MainActivity : Activity() {
         root.addView(apps, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         showApps()
+        if (intent.getBooleanExtra("test", false)) TestNotif.post(this)
+        // Opening the app (re)starts the link: an app update stops the service.
+        if (granted(Manifest.permission.BLUETOOTH_CONNECT)) startForegroundService(Intent(this, LinkService::class.java))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("test", false)) TestNotif.post(this)
     }
 
     override fun onResume() {
         super.onResume()
+        // Access granted but listener not bound (e.g. after an update or a force-stop): ask Android to bind it again.
+        val me = ComponentName(this, NotifListener::class.java)
+        if (Hub.listener == null && getSystemService(android.app.NotificationManager::class.java).isNotificationListenerAccessGranted(me)) {
+            NotificationListenerService.requestRebind(me)
+        }
         refresh()
     }
 
@@ -100,8 +122,7 @@ class MainActivity : Activity() {
             }
 
             override fun onAssociationCreated(info: AssociationInfo) {
-                // The redaction exemption is computed when the listener binds: rebind it now.
-                NotificationListenerService.requestRebind(ComponentName(this@MainActivity, NotifListener::class.java))
+                Hub.rebindListener() // the one-time-code exemption only applies from the next bind
                 refresh()
             }
 
@@ -110,7 +131,7 @@ class MainActivity : Activity() {
     }
 
     private fun toastStatus(msg: String) {
-        status.text = msg
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
     }
 
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply { text = label; setOnClickListener { onClick() } }

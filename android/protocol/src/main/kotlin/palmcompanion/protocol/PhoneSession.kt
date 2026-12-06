@@ -21,7 +21,7 @@ class PhoneSession(private val host: Host) {
         fun dismiss(id: Long)
         fun callAction(action: String)
 
-        /** Highest Palm action seq already carried out, persisted across restarts. */
+        /** Highest action seq this Palm had carried out, persisted across restarts. One counter per Palm. */
         var lastSeq: Long
     }
 

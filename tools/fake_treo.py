@@ -6,8 +6,8 @@ sends HELLO, prints every line the phone sends, and reads commands on stdin:
   d <id>            dismiss notification <id>
   c <action>        call action (answer, reject, hangup)
   q                 quit
-Unacked actions are resent after a reconnection, as the Palm will. seq starts at the Unix time
-(PROTOCOL.md: a Palm without a stored counter does that).
+Unacked actions are resent after a reconnection, as the Palm will. seq starts at the PC's Unix time,
+close to the phone's TIME that a Palm without a stored counter starts from (PROTOCOL.md).
 
 Usage: python3 -I fake_treo.py <phone-bdaddr>    (phone paired with this PC, app link started)
 """
